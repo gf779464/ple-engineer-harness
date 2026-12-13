@@ -77,7 +77,7 @@ RESPONSES_ONLY = re.compile(
     r"/v1/responses|not supported.{0,80} in /v1/chat/completions"
 )
 CACHE_MARK = "claude" in MODEL.lower()
-COMPACT_AT_TOKENS = int(os.environ.get("COMPACT_AT_TOKENS", "340000"))
+COMPACT_AT_TOKENS = int(os.environ.get("COMPACT_AT_TOKENS", "280000"))
 TOOL_RESULT_CHARS = 30_000
 DIRECT_MCP_CHARS = 40_000
 MAX_TOOLS = 128
@@ -187,7 +187,7 @@ Follow this disciplined 5-phase engineering workflow:
 1. CORPUS & REVISION RECONNAISSANCE (never skip):
    - Inventory ALL project files (including subdirectories, emails `.eml`, directives, spreadsheets, drawings/PDFs, solver scripts, and any MCP apps/inboxes/trackers).
    - Identify superseding revisions and dates (e.g., Rev B overrides Rev A; later addenda, permits, submittals, or escalation emails override earlier drafts). Never rely on an obsolete revision.
-   - As you extract governing clauses, numerical tables, rates, schedules, and document conflicts from large PDFs/spreadsheets, immediately persist them to `/tmp/ple_state/spec_notes.md` (append-only) so you NEVER waste turns re-reading the same source documents if context compacts.
+   - Batch document inspection: NEVER spend 5-15 separate micro-turns grepping the same PDF, text file, or spreadsheet line by line. Write ONE Python script per document group (admin/criteria/cost/drawings/geotech) to extract all structured sections into `/tmp/ple_state/`, and immediately persist distilled governing clauses, rates, tables, and document conflicts into `/tmp/ple_state/constraints.md` or `/tmp/ple_state/spec_notes.md` so you never re-read source files if context compacts.
 
 2. EXPLICIT CONSTRAINT REGISTER:
    - Before designing or writing final deliverables, write a structured checklist to `/tmp/ple_state/constraints.md` listing:
@@ -1003,6 +1003,7 @@ class EngineeringHarness:
     self.effort_supported = True
     self.responses = MODEL.lower().startswith(RESPONSES_MODELS)
     self.finish_margin = FINISH_MARGIN_SEC
+    self.soft_warned = False
     self.pending_images: list[tuple[str, str, str]] = []  # (path, note, data_uri)
 
   # ---- Budget & Lifecycle ----
@@ -1158,6 +1159,22 @@ class EngineeringHarness:
       left = self.session.time_left()
       if left is not None and self.messages[-1]["role"] == "tool":
         self.messages[-1]["content"] += f"\n[{int(left // 60)} minutes left]"
+      if not self.soft_warned and self.messages[-1]["role"] == "tool":
+        low_budget = (
+            MAX_TASK_COST_USD > 0
+            and self.total_cost_usd >= MAX_TASK_COST_USD * 0.72
+        )
+        low_time = left is not None and left <= max(600, self.finish_margin * 2.5)
+        if low_budget or low_time:
+          self.soft_warned = True
+          self.messages[-1]["content"] += (
+              "\n[PACKAGING ADVISORY: ~25% budget/time remaining. Stop"
+              " exploratory document reading NOW. Execute your final"
+              " build/packaging script immediately to write the COMPLETE"
+              " engineered deliverables to their exact required output paths"
+              " (overwriting any provisional placeholder), verify them on disk,"
+              " and conclude so independent peer review can run.]"
+          )
       # Flush any queued multimodal images as a user message right after tool batch
       self.flush_pending_images(self.messages)
 
@@ -1972,9 +1989,21 @@ class EngineeringHarness:
         if text:
           if notes.finish == "length":
             text += "\n[snapshot truncated at output limit]"
-          # Attach on-disk persistent spec/constraint notes so the worker never
-          # re-reads source PDFs/spreadsheets after context compaction.
+          # Attach on-disk /tmp/ple_state inventory + persistent spec/constraint
+          # notes so the worker never re-reads source PDFs/spreadsheets after
+          # context compaction.
           persisted_blocks: list[str] = []
+          try:
+            inv = await self.session.exec(
+                "ls -lh /tmp/ple_state 2>/dev/null | head -n 40", 15
+            )
+            inv_out = (inv.get("output") or "").strip()
+            if inv_out:
+              persisted_blocks.append(
+                  f"--- Existing files in /tmp/ple_state (REUSE; do not re-extract) ---\n{inv_out}"
+              )
+          except taskbridge.TaskError:
+            pass
           for note_path, max_ch in (
               ("/tmp/ple_state/constraints.md", 14_000),
               ("/tmp/ple_state/spec_notes.md", 10_000),
