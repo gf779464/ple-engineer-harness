@@ -325,7 +325,8 @@ VISION_TOOL = make_tool(
     "Visually inspect a PNG, JPEG, GIF, or WEBP image file in the task"
     " container (such as an engineering drawing, floor plan, or rendered PDF"
     " page). To inspect a PDF page, render it to PNG first using pdftoppm or"
-    " pymupdf in bash.",
+    " pymupdf in bash. When checking multiple zoomed crops, tile 2-6 labeled"
+    " crops into one montage PNG with PIL so fewer turns are needed.",
     ["path"],
     path={"type": "string"},
     note={
@@ -1166,8 +1167,9 @@ class EngineeringHarness:
       content.append({"type": "image_url", "image_url": {"url": data_uri}})
     self.pending_images.clear()
     messages.append({"role": "user", "content": content})
-    # Keep only the most recent images across history to control token cost
-    self.prune_old_images(messages, keep=KEEP_RECENT_IMAGES)
+    # Do NOT mutate earlier messages here: mutating older image messages inline
+    # invalidates the entire prefix prompt cache (20x cost penalty). Old images
+    # are pruned only during single-shot compaction in compact().
 
   @staticmethod
   def prune_old_images(messages: list[dict[str, Any]], keep: int) -> None:
