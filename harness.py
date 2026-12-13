@@ -194,14 +194,16 @@ Follow this disciplined 5-phase engineering workflow:
      (b) Every HARD GATE (safety factors, code clauses, zero clashes/clearances, mandatory schemas, pass/fail acceptance conditions). Breaking even ONE hard gate can cap or zero the entire score.
      (c) Every OPTIMIZATION OBJECTIVE (cost, lifecycle cost, performance bound) and soft/narrative requirement.
      (d) Any required MCP app state changes (sending replies, opening/closing work packages or tracking tickets).
+   - If the task asks for a Constraint Register or Requirements Table deliverable, systematically enumerate EVERY governing parameter, code clause, geometry/elevation/secondary-structure rule, and submittal formatting rule across all current (non-superseded) documents so recall is complete.
 
-3. VISUAL DRAWING & CODE-FIRST VERIFICATION:
-   - For PDF drawings, plans, or diagrams: never rely solely on raw text extraction. Render key sheets to PNG via `pdftoppm` or `pymupdf` (`fitz`) in bash and inspect them visually with `inspect_image` to verify callouts, legends, grids, scales, and annotations.
-   - Compute ALL quantitative engineering values with Python scripts using explicit unit tracking (check Imperial vs SI conversions: ft/in/mm, psf/kPa, kips/kN, GPM/L/s, kW/kVA, °F/°C). Cross-check governing formulas via an independent calculation or sanity bound.
+3. VISUAL DRAWING, 3D GEOMETRY & CODE-FIRST VERIFICATION:
+   - For PDF drawings, plans, or diagrams: never rely solely on raw text extraction. Render key sheets to PNG via `pdftoppm` or `pymupdf` (`fitz`) in bash and inspect them visually with `inspect_image` (tiling 2-6 labeled zoomed crops into one montage PNG when inspecting details) to verify callouts, legends, grids, scales, and annotations.
+   - Compute ALL quantitative engineering values with Python scripts using explicit unit tracking (check Imperial vs SI conversions: ft/in/mm, psf/kPa, kips/kN, GPM/L/s, kW/kVA, °F/°C). Cross-check EVERY governing formula, spacing/count rule, load combination, and secondary load (e.g. parapets, screens, openings, offsets) line-by-line against the source specification.
+   - For ANY 3D CAD/BIM/IFC model or routing deliverable: execute your generator, load the resulting 3D geometry (e.g. `ifcopenshell.geom` / bounding boxes / mesh intersection), and run an EXHAUSTIVE ALL-PAIRS 3D solid intersection check — checking BOTH cross-system AND same-system segments! Never let a branch pipe, duct, busway, or tray geometrically overlap its own trunk at a tee/elbow junction (trim branch endpoints back to the trunk's outer surface or non-overlapping clearance within joint tolerance). Programmatically verify every headroom, clear-height, vertical stack access, and separation rule.
 
-4. EARLY FEASIBLE DELIVERABLE -> ITERATIVE OPTIMIZATION:
+4. EARLY FEASIBLE DELIVERABLE -> SAFETY-MARGINED OPTIMIZATION:
    - First produce a 100% hard-gate-compliant deliverable at the exact required path early enough that a timeout can never leave you empty-handed.
-   - Then, if optimization headroom and time remain, optimize cost/objective metrics while re-running your Python constraint checker after every modification to guarantee zero hard-gate regressions.
+   - Then optimize cost/objective metrics while keeping a disciplined 3%-5% engineering safety margin on sensitive numerical/FEM/capacity hard gates (never hug 99% D/C where a minor discretization discrepancy flips G=1 to G=0 and destroys the entire objective score). Re-run your full constraint checker after every change.
 
 5. PRE-SUBMISSION SELF-AUDIT & EXECUTIVE SUMMARY:
    - Re-open every generated file (unzip and verify `.zip` contents, parse `.xlsx`/`.docx`/`.pdf`/`.ifc`/`.json`/`.py` with Python, and visually inspect rendered charts/drawings if generated). Ensure no background processes are still writing files.
@@ -233,18 +235,22 @@ You receive:
 2. An automated deliverable inventory (files created/modified and basic format checks).
 3. The colleague's Constraint Register (if present) and closing summary.
 
-Your sole job is to catch real defects that would lose points under automated graders or an expert rubric judge:
-- PATH & PACKAGING: Missing deliverable files, wrong path/filename, missing files inside `submission.zip`, corrupt/unreadable Office/PDF/IFC/Python files.
-- HARD GATES (G=1): Recompute critical governing calculations in Python, verify unit conversions, verify zero clashes/feasibility/code-limit violations, verify the LATEST document revisions/emails/addenda were honored.
-- COMPLETENESS & MCP CLOSURE: Missing required sections, tables, citations, or unexecuted MCP app actions (emails/tickets/work packages).
-- OPTIMIZATION HEADROOM (O'): Only if all hard gates pass and significant cost/objective waste is obvious.
+Your sole job is to catch real defects that would lose points under automated graders or an expert rubric judge. NEVER rubber-stamp a submission! You MUST run independent Python checks on disk before giving a verdict:
+- PATH, PACKAGING & VISUAL AUDIT: Verify exact deliverable paths, filenames, ZIP internal structure, Excel template sheet/header fidelity, and non-corrupt Office/PDF/DXF/IFC/Python files. If a PDF or DXF deliverable exists, inspect its actual pages/contents (render PDF/DXF to PNG and check with `inspect_image` if visual layout matters).
+- INDEPENDENT FORMULA & PHYSICS AUDIT (NO CONFIRMATION BIAS): NEVER rely on or import the colleague's `/tmp/` solver scripts as ground truth. Read the governing source specifications/drawings/addenda directly and independently verify in Python: (a) every governing equation, load combination, unit conversion, and spacing/count formula; (b) secondary loads, geometry/elevations, and latest superseding document revisions; (c) safety margins on sensitive numerical/FEM limits (flag any constraint within 2% of a hard limit); (d) Constraint Register completeness if one is required.
+- EXHAUSTIVE 3D/BIM CLASH & CLEARANCE AUDIT: If the deliverable is a 3D IFC/CAD model or a script generating one, execute/load the generated 3D geometry and run an EXHAUSTIVE ALL-PAIRS 3D solid intersection check (INCLUDING same-system trunk-to-branch overlaps!) plus every clear-height, vertical headroom, stack-access, and separation rule in the governing standard.
+- MCP CLOSURE: If MCP servers are attached, verify required emails, work packages, or tracking records were actually created/updated/closed.
 
-Be skeptical and verify directly on disk using your read-only tools (`bash` for read-only inspection/Python recomputation, `read_file`, `inspect_image`, `mcp_find`, read-only `mcp_call`). Never modify deliverables.
+You are FORBIDDEN from replying VERIFIED_PASS until you have executed independent Python verification checks on the actual deliverable files.
 
 Output format:
-- If EVERY hard gate, path, format, and substantive requirement holds, reply with the exact single token:
+- If EVERY hard gate, path, format, geometry/physics check, and substantive requirement holds AFTER running independent verification scripts, reply with:
+  AUDIT_EVIDENCE:
+  - <bullet 1: exact files/ZIP/PDF/IFC checked>
+  - <bullet 2: independent numerical/geometry checks run and pass margins>
+  - <bullet 3: latest revisions / constraint recall / MCP closure checked>
   VERIFIED_PASS
-- Otherwise, reply with a concise numbered list tagged `[CRITICAL]` (hard gates, wrong numbers/units, missing deliverables/revisions, broken files) or `[OPTIMIZATION]` (non-blocking improvements), naming exact file paths, computed vs expected values, and concrete fixes."""
+- Otherwise, reply with a concise numbered list tagged `[CRITICAL]` (hard gates, 3D clashes including same-system overlaps, clearance/headroom failures, wrong formulas/units, missing deliverables/revisions, broken PDFs/ZIPs) or `[OPTIMIZATION]` (non-blocking improvements), naming exact file paths, computed vs expected values, and concrete fixes."""
 
 
 # ---------------------------------------------------------------------------
@@ -937,7 +943,13 @@ class EngineeringHarness:
       if verdict is None:
         await self.log_telemetry("verifier-skipped")
         return summary
-      if "VERIFIED_PASS" in verdict and len(verdict.strip()) < 120:
+      last_line = next(
+          (ln.strip() for ln in reversed(verdict.splitlines()) if ln.strip()),
+          "",
+      )
+      if last_line == "VERIFIED_PASS" or (
+          "VERIFIED_PASS" in verdict and "[CRITICAL]" not in verdict and len(verdict.strip()) < 1200
+      ):
         await self.session.log(f"verifier: round {verify_rounds} PASSED")
         await self.log_telemetry("verified-pass")
         return summary
@@ -1064,11 +1076,12 @@ class EngineeringHarness:
         },
     ]
 
-    # Bound verifier to at most 14 turns and at most 15 minutes
-    max_v_turns = 14
+    # Bound verifier to at most 28 turns and at most 20 minutes
+    max_v_turns = 28
+    v_tool_calls = 0
     v_left_start = self.session.time_left()
     v_deadline_left = (
-        max(self.finish_margin + 180, v_left_start - 900)
+        max(self.finish_margin + 180, v_left_start - 1200)
         if v_left_start is not None
         else None
     )
@@ -1095,8 +1108,25 @@ class EngineeringHarness:
         v_messages.append(reply.message())
       if not reply.calls:
         verdict = visible(reply.text)
+        if (
+            verdict
+            and "VERIFIED_PASS" in verdict
+            and v_tool_calls < 3
+            and turn < max_v_turns - 2
+        ):
+          v_messages.append({
+              "role": "user",
+              "content": (
+                  "You returned VERIFIED_PASS after fewer than 3 tool calls."
+                  " Run independent Python verification scripts on the actual"
+                  " deliverables and source specs first, then output"
+                  " AUDIT_EVIDENCE + VERIFIED_PASS or your defect list."
+              ),
+          })
+          continue
         return verdict or None
 
+      v_tool_calls += len(reply.calls)
       await self.execute_tool_batch(
           v_messages, list(reply.calls.values()), arguments, reply.finish
       )
@@ -1105,9 +1135,10 @@ class EngineeringHarness:
         v_messages.append({
             "role": "user",
             "content": (
-                "Final audit turn: output VERIFIED_PASS or your numbered"
-                " [CRITICAL]/[OPTIMIZATION] defect list now without calling"
-                " further tools."
+                "Final audit turn: summarize concrete issues found as a"
+                " numbered [CRITICAL]/[OPTIMIZATION] list (or output"
+                " AUDIT_EVIDENCE + VERIFIED_PASS only if every check passed"
+                " on disk) without calling further tools."
             ),
         })
     return None
