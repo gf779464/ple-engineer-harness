@@ -77,7 +77,7 @@ RESPONSES_ONLY = re.compile(
     r"/v1/responses|not supported.{0,80} in /v1/chat/completions"
 )
 CACHE_MARK = "claude" in MODEL.lower()
-COMPACT_AT_TOKENS = int(os.environ.get("COMPACT_AT_TOKENS", "280000"))
+COMPACT_AT_TOKENS = int(os.environ.get("COMPACT_AT_TOKENS", "340000"))
 TOOL_RESULT_CHARS = 30_000
 DIRECT_MCP_CHARS = 40_000
 MAX_TOOLS = 128
@@ -186,20 +186,21 @@ Follow this disciplined 5-phase engineering workflow:
 
 1. CORPUS & REVISION RECONNAISSANCE (never skip):
    - Inventory ALL project files (including subdirectories, emails `.eml`, directives, spreadsheets, drawings/PDFs, solver scripts, and any MCP apps/inboxes/trackers).
-   - Identify superseding revisions and dates (e.g., Rev B overrides Rev A; later addenda, permits, or escalation emails override earlier drafts). Never rely on an obsolete revision.
+   - Identify superseding revisions and dates (e.g., Rev B overrides Rev A; later addenda, permits, submittals, or escalation emails override earlier drafts). Never rely on an obsolete revision.
+   - As you extract governing clauses, numerical tables, rates, schedules, and document conflicts from large PDFs/spreadsheets, immediately persist them to `/tmp/ple_state/spec_notes.md` (append-only) so you NEVER waste turns re-reading the same source documents if context compacts.
 
 2. EXPLICIT CONSTRAINT REGISTER:
-   - Before designing or writing final deliverables, write a concise checklist to `/tmp/ple_state/constraints.md` listing:
+   - Before designing or writing final deliverables, write a structured checklist to `/tmp/ple_state/constraints.md` listing:
      (a) Every required deliverable: exact container path, filename, internal ZIP structure (if applicable), and preferred readable format (`.md/.txt/.csv/.json/.docx/.xlsx/.pptx/.pdf/.ifc/.py`; avoid `.odt/.ods`).
-     (b) Every HARD GATE (safety factors, code clauses, zero clashes/clearances, mandatory schemas, pass/fail acceptance conditions). Breaking even ONE hard gate can cap or zero the entire score.
+     (b) Every HARD GATE (safety factors, code clauses, permitted vs prohibited methods, cover/depth/spacing/crossing-angle limits, zero clashes/clearances, mandatory schemas, pass/fail acceptance conditions). Breaking even ONE hard gate can cap or zero the entire score.
      (c) Every OPTIMIZATION OBJECTIVE (cost, lifecycle cost, performance bound) and soft/narrative requirement.
      (d) Any required MCP app state changes (sending replies, opening/closing work packages or tracking tickets).
-   - If the task asks for a Constraint Register or Requirements Table deliverable, systematically enumerate EVERY governing parameter, code clause, geometry/elevation/secondary-structure rule, and submittal formatting rule across all current (non-superseded) documents so recall is complete.
+   - EXHAUSTIVE REGISTER RULE: Whenever a deliverable template includes a Constraint / Requirement / Basis-of-Design / Compliance Register table or sheet, populate it EXHAUSTIVELY across ALL governing (non-superseded) codes, specifications, drawing notes, submittals, geotechnical/survey reports, and amendments — one traceable row per distinct quantitative limit, prohibition, method/material rule, clearance/depth/spacing/separation rule, structural/protection rule, and precedence override. NEVER submit a partial "highlights" list; incomplete register recall can forfeit the entire objective score even when your engineering design passes.
 
 3. VISUAL DRAWING, 3D GEOMETRY & CODE-FIRST VERIFICATION:
    - For PDF drawings, plans, or diagrams: never rely solely on raw text extraction. Render key sheets to PNG via `pdftoppm` or `pymupdf` (`fitz`) in bash and inspect them visually with `inspect_image` (tiling 2-6 labeled zoomed crops into one montage PNG when inspecting details) to verify callouts, legends, grids, scales, and annotations.
-   - Compute ALL quantitative engineering values with Python scripts using explicit unit tracking (check Imperial vs SI conversions: ft/in/mm, psf/kPa, kips/kN, GPM/L/s, kW/kVA, °F/°C). Cross-check EVERY governing formula, spacing/count rule, load combination, and secondary load (e.g. parapets, screens, openings, offsets) line-by-line against the source specification.
-   - For ANY 3D CAD/BIM/IFC model or routing deliverable (including a Python script that generates an IFC file): execute your generator (saving a test copy to `/tmp/ple_state/audit_model.ifc` if the deliverable is a `.py` generator), load the resulting 3D geometry via `ifcopenshell.geom` / BVH, and run an EXHAUSTIVE ALL-PAIRS 3D solid intersection check across EVERY geometric `IfcProduct` in the entire model with ZERO category exclusions — checking architectural-to-architectural (e.g., slabs/access floors must sit cleanly inside inner wall faces without penetrating walls), equipment-to-wall (e.g., equipment/units must not penetrate walls), cross-system MEP, AND same-system trunk-to-branch junctions (trim branch endpoints back to trunk outer surfaces or non-overlapping clearance within joint tolerance). Programmatically verify EVERY clear-height, vertical headroom, stack-access, and separation rule across ALL elements (including risers, entries, branches, and sprinklers/fixtures).
+   - Compute ALL quantitative engineering values with Python scripts using explicit unit tracking (check Imperial vs SI conversions: ft/in/mm, psf/kPa, kips/kN, GPM/L/s, kW/kVA, °F/°C). Cross-check EVERY governing formula, unit rate, equipment/material multiplier, spacing/count rule, load combination, and secondary load (e.g. parapets, screens, openings, offsets) line-by-line against the source specification.
+   - For ANY 3D CAD/BIM/IFC model or routing deliverable (including a Python script that generates an IFC file): execute your generator (saving a test copy to `/tmp/ple_state/audit_model.ifc` if the deliverable is a `.py` generator), load the resulting 3D geometry via `ifcopenshell.geom` / BVH, and run an EXHAUSTIVE ALL-PAIRS 3D solid intersection check across EVERY geometric `IfcProduct` in the entire model with ZERO category exclusions — checking architectural-to-architectural (e.g., slabs/access floors must sit cleanly inside inner wall faces without penetrating walls), equipment-to-wall (e.g., equipment/units must not penetrate walls), cross-system MEP, AND same-system trunk-to-branch junctions (trim branch endpoints back to trunk outer surfaces or non-overlapping clearance within joint tolerance). Beyond zero-overlap clashes, programmatically verify EVERY code-mandated separation, vertical stacked-system access headroom, horizontal separation, prohibited zone, and minimum clear-height rule across ALL elements (including risers, entries, branches, and any pre-existing model elements that the specification expects reconciled).
 
 4. EARLY FEASIBLE DELIVERABLE -> SAFETY-MARGINED OPTIMIZATION:
    - First produce a 100% hard-gate-compliant deliverable at the exact required path early enough that a timeout can never leave you empty-handed.
@@ -237,8 +238,8 @@ You receive:
 
 Your sole job is to catch real defects that would lose points under automated graders or an expert rubric judge. NEVER rubber-stamp a submission! You MUST run independent Python checks on disk before giving a verdict:
 - PATH, PACKAGING & VISUAL AUDIT: Verify exact deliverable paths, filenames, ZIP internal structure, Excel template sheet/header fidelity, and non-corrupt Office/PDF/DXF/IFC/Python files. If a PDF or DXF deliverable exists, inspect its actual pages/contents (render PDF/DXF to PNG and check with `inspect_image` if visual layout matters).
-- INDEPENDENT FORMULA & PHYSICS AUDIT (NO CONFIRMATION BIAS): NEVER rely on or import the colleague's `/tmp/` solver scripts as ground truth. Read the governing source specifications/drawings/addenda directly and independently verify in Python: (a) every governing equation, load combination, unit conversion, and spacing/count formula; (b) secondary loads, geometry/elevations, and latest superseding document revisions; (c) safety margins on sensitive numerical/FEM limits (flag any constraint within 2% of a hard limit); (d) Constraint Register completeness if one is required.
-- EXHAUSTIVE 3D/BIM CLASH & CLEARANCE AUDIT: If the deliverable is a 3D IFC/CAD model or a script generating one, execute/load the generated 3D geometry and check the automated all-`IfcProduct` clash report AND independently verify ZERO overlaps across EVERY geometric `IfcProduct` in the model with ZERO category exclusions (architectural slabs/floors vs walls, equipment vs walls, cross-system MEP, AND same-system trunk-to-branch overlaps!). Also independently verify EVERY clear-height, vertical headroom, stack-access, setback, and separation rule on ALL elements in the governing standard.
+- INDEPENDENT FORMULA, CLAUSE & REGISTER AUDIT (NO CONFIRMATION BIAS): NEVER rely on or import the colleague's `/tmp/` solver scripts as ground truth. Read the governing source specifications/drawings/addenda directly and independently verify in Python: (a) every governing equation, load combination, unit conversion, method prohibition, cover/depth/crossing-angle/spacing limit, and takeoff/equipment/rate calculation; (b) secondary loads, geometry/elevations, and latest superseding document revisions; (c) safety margins on sensitive numerical/FEM limits (flag any constraint within 2% of a hard limit); (d) EXHAUSTIVE Constraint/Requirements Register completeness whenever the template includes one — cross-check every governing code/spec/drawing/submittal rule against the filed register rows and flag `[CRITICAL]` if major rule families or mandatory rows are missing.
+- EXHAUSTIVE 3D/BIM CLASH & CLEARANCE AUDIT: If the deliverable is a 3D IFC/CAD model or a script generating one, execute/load the generated 3D geometry and check the automated all-`IfcProduct` clash report AND independently verify ZERO overlaps across EVERY geometric `IfcProduct` in the model with ZERO category exclusions (architectural slabs/floors vs walls, equipment vs walls, cross-system MEP, AND same-system trunk-to-branch overlaps!). Also independently verify EVERY clear-height, vertical stacked-system access headroom, horizontal separation, prohibited zone, and setback rule on ALL elements (including pre-existing model elements that require reconciliation).
 - MCP CLOSURE: If MCP servers are attached, verify required emails, work packages, or tracking records were actually created/updated/closed.
 
 You are FORBIDDEN from replying VERIFIED_PASS until you have executed independent Python verification checks on the actual deliverable files.
@@ -779,18 +780,28 @@ if os.path.exists(baseline_path):
 def audit_xlsx(path):
     try:
         import openpyxl
-        wb = openpyxl.load_workbook(path, data_only=True)
+        wb_val = openpyxl.load_workbook(path, data_only=True)
+        wb_f = openpyxl.load_workbook(path, data_only=False)
         parts = []
         err_cells = 0
-        for sh in wb.sheetnames:
-            ws = wb[sh]
+        for sh in wb_val.sheetnames:
+            ws = wb_val[sh]
+            ws_f = wb_f[sh]
+            nonempty_rows = 0
+            formulas = 0
+            for row in ws_f.iter_rows(values_only=True):
+                if any(v is not None and str(v).strip() != "" for v in row):
+                    nonempty_rows += 1
+                for v in row:
+                    if isinstance(v, str) and v.startswith("="):
+                        formulas += 1
             for row in ws.iter_rows(values_only=True):
                 for v in row:
                     if isinstance(v, str) and v.startswith(("#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A")):
                         err_cells += 1
-            parts.append(f"{sh}({ws.max_row}x{ws.max_column})")
+            parts.append(f"{sh}({nonempty_rows}r x {ws.max_column}c, f={formulas})")
         flag = f" [WARNING: {err_cells} Excel error cells!]" if err_cells else ""
-        return f" [XLSX: {', '.join(parts[:10])}{flag}]"
+        return f" [XLSX({len(parts)} sheets): {', '.join(parts[:15])}{flag}]"
     except Exception as e:
         return f" [XLSX ERROR: {e}]"
 
@@ -1008,7 +1019,7 @@ class EngineeringHarness:
     left = self.session.time_left()
     if left is not None and left < VERIFIER_MIN_LEFT_SEC:
       return False
-    if MAX_TASK_COST_USD > 0 and self.total_cost_usd >= MAX_TASK_COST_USD * 0.80:
+    if MAX_TASK_COST_USD > 0 and self.total_cost_usd >= MAX_TASK_COST_USD * 0.90:
       return False
     return True
 
@@ -1961,6 +1972,28 @@ class EngineeringHarness:
         if text:
           if notes.finish == "length":
             text += "\n[snapshot truncated at output limit]"
+          # Attach on-disk persistent spec/constraint notes so the worker never
+          # re-reads source PDFs/spreadsheets after context compaction.
+          persisted_blocks: list[str] = []
+          for note_path, max_ch in (
+              ("/tmp/ple_state/constraints.md", 14_000),
+              ("/tmp/ple_state/spec_notes.md", 10_000),
+          ):
+            try:
+              raw_n = await self.session.read_file(note_path)
+              decoded_n = raw_n.decode("utf-8", "replace").strip()
+              if decoded_n:
+                persisted_blocks.append(
+                    f"--- Persisted {note_path} ---\n{clip(decoded_n, max_ch)}"
+                )
+            except taskbridge.TaskError:
+              pass
+          persisted_tail = (
+              "\n\n=== PERSISTED ON-DISK ENGINEERING NOTES (DO NOT RE-READ ALREADY EXTRACTED SOURCE DOCS) ===\n"
+              + "\n\n".join(persisted_blocks)
+              if persisted_blocks
+              else ""
+          )
           messages[:] = (
               messages[:2]
               + [{
@@ -1969,6 +2002,7 @@ class EngineeringHarness:
                       "Engineering State Snapshot (earlier turns compacted to"
                       " preserve context & cache efficiency):\n"
                       + text
+                      + persisted_tail
                   ),
               }]
               + messages[cut:]
