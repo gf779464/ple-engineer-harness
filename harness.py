@@ -199,7 +199,7 @@ Follow this disciplined 5-phase engineering workflow:
 3. VISUAL DRAWING, 3D GEOMETRY & CODE-FIRST VERIFICATION:
    - For PDF drawings, plans, or diagrams: never rely solely on raw text extraction. Render key sheets to PNG via `pdftoppm` or `pymupdf` (`fitz`) in bash and inspect them visually with `inspect_image` (tiling 2-6 labeled zoomed crops into one montage PNG when inspecting details) to verify callouts, legends, grids, scales, and annotations.
    - Compute ALL quantitative engineering values with Python scripts using explicit unit tracking (check Imperial vs SI conversions: ft/in/mm, psf/kPa, kips/kN, GPM/L/s, kW/kVA, °F/°C). Cross-check EVERY governing formula, spacing/count rule, load combination, and secondary load (e.g. parapets, screens, openings, offsets) line-by-line against the source specification.
-   - For ANY 3D CAD/BIM/IFC model or routing deliverable: execute your generator, load the resulting 3D geometry (e.g. `ifcopenshell.geom` / bounding boxes / mesh intersection), and run an EXHAUSTIVE ALL-PAIRS 3D solid intersection check — checking BOTH cross-system AND same-system segments! Never let a branch pipe, duct, busway, or tray geometrically overlap its own trunk at a tee/elbow junction (trim branch endpoints back to the trunk's outer surface or non-overlapping clearance within joint tolerance). Programmatically verify every headroom, clear-height, vertical stack access, and separation rule.
+   - For ANY 3D CAD/BIM/IFC model or routing deliverable (including a Python script that generates an IFC file): execute your generator (saving a test copy to `/tmp/ple_state/audit_model.ifc` if the deliverable is a `.py` generator), load the resulting 3D geometry via `ifcopenshell.geom` / BVH, and run an EXHAUSTIVE ALL-PAIRS 3D solid intersection check across EVERY geometric `IfcProduct` in the entire model with ZERO category exclusions — checking architectural-to-architectural (e.g., slabs/access floors must sit cleanly inside inner wall faces without penetrating walls), equipment-to-wall (e.g., equipment/units must not penetrate walls), cross-system MEP, AND same-system trunk-to-branch junctions (trim branch endpoints back to trunk outer surfaces or non-overlapping clearance within joint tolerance). Programmatically verify EVERY clear-height, vertical headroom, stack-access, and separation rule across ALL elements (including risers, entries, branches, and sprinklers/fixtures).
 
 4. EARLY FEASIBLE DELIVERABLE -> SAFETY-MARGINED OPTIMIZATION:
    - First produce a 100% hard-gate-compliant deliverable at the exact required path early enough that a timeout can never leave you empty-handed.
@@ -238,7 +238,7 @@ You receive:
 Your sole job is to catch real defects that would lose points under automated graders or an expert rubric judge. NEVER rubber-stamp a submission! You MUST run independent Python checks on disk before giving a verdict:
 - PATH, PACKAGING & VISUAL AUDIT: Verify exact deliverable paths, filenames, ZIP internal structure, Excel template sheet/header fidelity, and non-corrupt Office/PDF/DXF/IFC/Python files. If a PDF or DXF deliverable exists, inspect its actual pages/contents (render PDF/DXF to PNG and check with `inspect_image` if visual layout matters).
 - INDEPENDENT FORMULA & PHYSICS AUDIT (NO CONFIRMATION BIAS): NEVER rely on or import the colleague's `/tmp/` solver scripts as ground truth. Read the governing source specifications/drawings/addenda directly and independently verify in Python: (a) every governing equation, load combination, unit conversion, and spacing/count formula; (b) secondary loads, geometry/elevations, and latest superseding document revisions; (c) safety margins on sensitive numerical/FEM limits (flag any constraint within 2% of a hard limit); (d) Constraint Register completeness if one is required.
-- EXHAUSTIVE 3D/BIM CLASH & CLEARANCE AUDIT: If the deliverable is a 3D IFC/CAD model or a script generating one, execute/load the generated 3D geometry and run an EXHAUSTIVE ALL-PAIRS 3D solid intersection check (INCLUDING same-system trunk-to-branch overlaps!) plus every clear-height, vertical headroom, stack-access, and separation rule in the governing standard.
+- EXHAUSTIVE 3D/BIM CLASH & CLEARANCE AUDIT: If the deliverable is a 3D IFC/CAD model or a script generating one, execute/load the generated 3D geometry and check the automated all-`IfcProduct` clash report AND independently verify ZERO overlaps across EVERY geometric `IfcProduct` in the model with ZERO category exclusions (architectural slabs/floors vs walls, equipment vs walls, cross-system MEP, AND same-system trunk-to-branch overlaps!). Also independently verify EVERY clear-height, vertical headroom, stack-access, setback, and separation rule on ALL elements in the governing standard.
 - MCP CLOSURE: If MCP servers are attached, verify required emails, work packages, or tracking records were actually created/updated/closed.
 
 You are FORBIDDEN from replying VERIFIED_PASS until you have executed independent Python verification checks on the actual deliverable files.
@@ -765,7 +765,7 @@ def stream_error(error: Any) -> openai.OpenAIError:
 # ---------------------------------------------------------------------------
 
 AUDIT_SCRIPT = r"""python3 - <<'PY'
-import os, json, zipfile
+import os, json, zipfile, tempfile
 
 roots = ["/app", "/filesystem"]
 baseline_path = "/tmp/ple_state/initial_snapshot.json"
@@ -776,7 +776,90 @@ if os.path.exists(baseline_path):
     except Exception:
         baseline = {}
 
+def audit_xlsx(path):
+    try:
+        import openpyxl
+        wb = openpyxl.load_workbook(path, data_only=True)
+        parts = []
+        err_cells = 0
+        for sh in wb.sheetnames:
+            ws = wb[sh]
+            for row in ws.iter_rows(values_only=True):
+                for v in row:
+                    if isinstance(v, str) and v.startswith(("#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A")):
+                        err_cells += 1
+            parts.append(f"{sh}({ws.max_row}x{ws.max_column})")
+        flag = f" [WARNING: {err_cells} Excel error cells!]" if err_cells else ""
+        return f" [XLSX: {', '.join(parts[:10])}{flag}]"
+    except Exception as e:
+        return f" [XLSX ERROR: {e}]"
+
+def audit_pdf(path):
+    try:
+        import pymupdf
+        doc = pymupdf.open(path)
+        chars = [len(p.get_text().strip()) for p in doc]
+        empty = sum(1 for c in chars if c == 0)
+        flag = f" [WARNING: {empty} blank pages]" if empty else ""
+        return f" [PDF: {len(doc)} pages, text_chars={chars[:8]}{flag}]"
+    except Exception as e:
+        return f" [PDF inspect skipped: {type(e).__name__}]"
+
+def audit_dxf(path):
+    try:
+        import ezdxf
+        doc = ezdxf.readfile(path)
+        layers = [l.dxf.name for l in doc.layers]
+        ents = len(list(doc.modelspace()))
+        return f" [DXF: {ents} entities, {len(layers)} layers: {', '.join(layers[:10])}]"
+    except Exception as e:
+        return f" [DXF inspect skipped: {type(e).__name__}]"
+
+def audit_ifc(path):
+    try:
+        import ifcopenshell, ifcopenshell.geom
+        model = ifcopenshell.open(path)
+        settings = ifcopenshell.geom.settings()
+        settings.set(settings.USE_WORLD_COORDS, True)
+        tree = ifcopenshell.geom.tree()
+        n_geom = 0
+        # Build BVH tree across ALL geometric IfcProduct elements (zero exclusions)
+        products = [p for p in model.by_type("IfcProduct") if getattr(p, "Representation", None)]
+        for p in products:
+            try:
+                shape = ifcopenshell.geom.create_shape(settings, p)
+                tree.add_element(shape)
+                n_geom += 1
+            except Exception:
+                pass
+        clashes = []
+        seen = set()
+        hits = tree.clash_intersection_many(products, products, tolerance=0.001, check_all=True)
+        for h in hits or []:
+            a, b = h.a, h.b
+            aid = a.get_argument(0) if hasattr(a, "get_argument") else str(a)
+            bid = b.get_argument(0) if hasattr(b, "get_argument") else str(b)
+            if aid == bid:
+                continue
+            key = tuple(sorted((str(aid), str(bid))))
+            if key in seen:
+                continue
+            seen.add(key)
+            pa = model.by_guid(aid) if isinstance(aid, str) else None
+            pb = model.by_guid(bid) if isinstance(bid, str) else None
+            na = f"{pa.is_a()}:{getattr(pa,'Name',aid)}" if pa else str(aid)
+            nb = f"{pb.is_a()}:{getattr(pb,'Name',bid)}" if pb else str(bid)
+            clashes.append(f"{na} x {nb}")
+        if clashes:
+            sample = "; ".join(clashes[:12])
+            more = f" (+{len(clashes)-12} more)" if len(clashes) > 12 else ""
+            return f" [IFC: {n_geom} geom products | CRITICAL BVH CLASHES={len(clashes)}: {sample}{more}]"
+        return f" [IFC: {n_geom} geom products | BVH CLASHES=0]"
+    except Exception as e:
+        return f" [IFC inspect note: {type(e).__name__}: {str(e)[:120]}]"
+
 changed = []
+ifc_paths = []
 for root in roots:
     if not os.path.isdir(root):
         continue
@@ -799,9 +882,26 @@ for root in roots:
                         with zipfile.ZipFile(p) as zf:
                             bad = zf.testzip()
                             names = zf.namelist()
-                            note = f" [ZIP OK: {len(names)} files: {', '.join(names[:15])}{'...' if len(names)>15 else ''}]"
                             if bad:
                                 note = f" [ZIP CORRUPT: {bad}]"
+                            else:
+                                sub_notes = []
+                                with tempfile.TemporaryDirectory() as td:
+                                    zf.extractall(td)
+                                    for nm in names[:20]:
+                                        ep = os.path.join(td, nm)
+                                        if not os.path.isfile(ep):
+                                            continue
+                                        if nm.endswith(".xlsx"):
+                                            sub_notes.append(nm + audit_xlsx(ep))
+                                        elif nm.endswith(".pdf"):
+                                            sub_notes.append(nm + audit_pdf(ep))
+                                        elif nm.endswith(".dxf"):
+                                            sub_notes.append(nm + audit_dxf(ep))
+                                        elif nm.endswith(".ifc"):
+                                            sub_notes.append(nm + audit_ifc(ep))
+                                detail = (" | " + "; ".join(sub_notes)) if sub_notes else ""
+                                note = f" [ZIP OK: {len(names)} files: {', '.join(names[:15])}{detail}]"
                     except Exception as e:
                         note = f" [ZIP ERROR: {e}]"
                 elif p.endswith(".json"):
@@ -810,7 +910,23 @@ for root in roots:
                         note = " [JSON OK]"
                     except Exception as e:
                         note = f" [JSON ERROR: {e}]"
+                elif p.endswith(".xlsx"):
+                    note = audit_xlsx(p)
+                elif p.endswith(".pdf"):
+                    note = audit_pdf(p)
+                elif p.endswith(".dxf"):
+                    note = audit_dxf(p)
+                elif p.endswith(".ifc"):
+                    note = audit_ifc(p)
+                    ifc_paths.append(p)
                 changed.append(f"- [{status}] {p} ({st.st_size} bytes){note}")
+
+# Also audit any generated preview IFC under /tmp/ple_state if no deliverable .ifc was checked
+if not ifc_paths and os.path.isdir("/tmp/ple_state"):
+    for fn in sorted(os.listdir("/tmp/ple_state")):
+        if fn.endswith(".ifc"):
+            p = os.path.join("/tmp/ple_state", fn)
+            changed.append(f"- [TMP-IFC] {p} ({os.path.getsize(p)} bytes){audit_ifc(p)}")
 
 changed.sort()
 print(f"Changed/created files ({len(changed)}):")
@@ -1042,7 +1158,7 @@ class EngineeringHarness:
   async def run_peer_review(self, worker_summary: str, round_num: int) -> str | None:
     """Audits deliverables in a fresh, unbiased read-only conversation."""
     try:
-      audit_res = await self.session.exec(AUDIT_SCRIPT, 45)
+      audit_res = await self.session.exec(AUDIT_SCRIPT, 90)
       audit_report = clip(audit_res.get("output") or "(no audit output)", 12_000)
     except taskbridge.TaskError as exc:
       audit_report = f"(audit failed: {exc})"
