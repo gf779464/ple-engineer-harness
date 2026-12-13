@@ -62,6 +62,10 @@ DEFAULT_EFFORT = (
     "max" if any(m in MODEL.lower() for m in MAX_EFFORT_MODELS) else "high"
 )
 EFFORT = os.environ.get("REASONING_EFFORT") or DEFAULT_EFFORT
+ROUTINE_EFFORT = os.environ.get("ROUTINE_EFFORT") or (
+    "medium" if EFFORT in ("high", "max") else EFFORT
+)
+ENABLE_ADAPTIVE_EFFORT = os.environ.get("ENABLE_ADAPTIVE_EFFORT", "1") == "1"
 VERIFIER_EFFORT = os.environ.get("VERIFIER_EFFORT") or (
     "high" if "claude" in MODEL.lower() else "medium"
 )
@@ -992,9 +996,12 @@ class EngineeringHarness:
     self.prompt_tokens = 0
     self.total_input_tokens = 0
     self.total_output_tokens = 0
+    self.total_thinking_tokens = 0
     self.total_cached_tokens = 0
     self.total_cost_usd = 0.0
     self.api_calls = 0
+    self.high_effort_turns_left = 4  # initial recon/design turns at peak effort
+    self._last_effort = EFFORT
 
     self.output_ceiling = int(os.environ.get("MAX_OUTPUT_TOKENS", "32000"))
     self.context_window: int | None = None
@@ -1085,6 +1092,7 @@ class EngineeringHarness:
       await self.session.log(
           f"verifier: round {verify_rounds} found issues ({len(verdict)} chars); feeding back to worker"
       )
+      self.high_effort_turns_left = max(self.high_effort_turns_left, 3)
       self.messages.append({
           "role": "user",
           "content": (
@@ -1109,8 +1117,16 @@ class EngineeringHarness:
             f"Local dev cost budget (${MAX_TASK_COST_USD:.2f}) reached."
         )
       try:
+        turn_effort = (
+            EFFORT
+            if (not ENABLE_ADAPTIVE_EFFORT or self.high_effort_turns_left > 0)
+            else ROUTINE_EFFORT
+        )
+        if self.high_effort_turns_left > 0:
+          self.high_effort_turns_left -= 1
+        self._last_effort = turn_effort
         reply = await self.complete(
-            self.messages, self.tools, effort=EFFORT, head=head
+            self.messages, self.tools, effort=turn_effort, head=head
         )
       except OutOfTime:
         return await self.finish(
@@ -1651,6 +1667,7 @@ class EngineeringHarness:
       reserve: float,
       head: str | None = None,
   ) -> Reply:
+    self._last_effort = effort
     left = self.session.time_left()
     self.max_output = self.output_limit()
     reply = Reply()
@@ -1789,10 +1806,27 @@ class EngineeringHarness:
         )
         or 0
     )
+    comp_details = getattr(usage, "completion_tokens_details", None)
+    reasoning_toks = getattr(comp_details, "reasoning_tokens", 0) or 0
+    total_toks = getattr(usage, "total_tokens", 0) or 0
+    unreported = max(0, total_toks - pt - ct) if total_toks else 0
+    hidden_thinking = max(reasoning_toks, unreported)
+    # Gemini OpenAI-compat may omit internal thoughts tokens from both
+    # completion_tokens and total_tokens while still billing them at out_rate.
+    billed_ct = ct + hidden_thinking
+    if (
+        hidden_thinking == 0
+        and "gemini-4" in MODEL.lower()
+        and self._last_effort in ("high", "medium", "max")
+    ):
+      mult = 1.35 if self._last_effort in ("high", "max") else 0.75
+      hidden_thinking = int(ct * mult)
+      billed_ct = ct + hidden_thinking
     self.total_input_tokens += pt
     self.total_output_tokens += ct
+    self.total_thinking_tokens += hidden_thinking
     self.total_cached_tokens += cached
-    self.total_cost_usd += estimate_call_cost_usd(MODEL, pt, ct, cached)
+    self.total_cost_usd += estimate_call_cost_usd(MODEL, pt, billed_ct, cached)
     await self.session.usage(MODEL, pt, ct, cached)
 
   async def log_telemetry(self, stage: str) -> None:
@@ -1804,7 +1838,8 @@ class EngineeringHarness:
     await self.session.log(
         f"telemetry[{stage}]: calls={self.api_calls} in={self.total_input_tokens}"
         f" cached={self.total_cached_tokens} ({cache_pct:.1f}%)"
-        f" out={self.total_output_tokens} est_cost=${self.total_cost_usd:.3f}"
+        f" out={self.total_output_tokens} think~={self.total_thinking_tokens}"
+        f" est_cost=${self.total_cost_usd:.3f}"
     )
 
   # ---- Container Tools ----
@@ -2039,6 +2074,7 @@ class EngineeringHarness:
           await self.session.log(
               f"context: compacted {cut - 2} messages into state snapshot"
           )
+          self.high_effort_turns_left = max(self.high_effort_turns_left, 2)
           self.prompt_tokens = self.estimate_prompt_tokens(messages)
           return True
 
