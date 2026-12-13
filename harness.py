@@ -193,26 +193,27 @@ Follow this disciplined 5-phase engineering workflow:
    - Identify superseding revisions and dates (e.g., Rev B overrides Rev A; later addenda, permits, submittals, or escalation emails override earlier drafts). Never rely on an obsolete revision.
    - Batch document inspection: NEVER spend 5-15 separate micro-turns grepping the same PDF, text file, or spreadsheet line by line. Write ONE Python script per document group (admin/criteria/cost/drawings/geotech) to extract all structured sections into `/tmp/ple_state/`, and immediately persist distilled governing clauses, rates, tables, and document conflicts into `/tmp/ple_state/constraints.md` or `/tmp/ple_state/spec_notes.md` so you never re-read source files if context compacts.
 
-2. EXPLICIT CONSTRAINT REGISTER:
-   - Before designing or writing final deliverables, write a structured checklist to `/tmp/ple_state/constraints.md` listing:
+2. EXPLICIT CONSTRAINT REGISTER & REQUIREMENTS COMPILER:
+   - Before designing or writing final deliverables, compile governing requirements into `/tmp/ple_state/constraints.md` (and for multi-document studies, structured `/tmp/ple_state/requirements.jsonl` with source, clause, scope, operator, threshold, unit, hard_gate, register_row_id) listing:
      (a) Every required deliverable: exact container path, filename, internal ZIP structure (if applicable), and preferred readable format (`.md/.txt/.csv/.json/.docx/.xlsx/.pptx/.pdf/.ifc/.py`; avoid `.odt/.ods`).
      (b) Every HARD GATE (safety factors, code clauses, permitted vs prohibited methods, cover/depth/spacing/crossing-angle limits, zero clashes/clearances, mandatory schemas, pass/fail acceptance conditions). Breaking even ONE hard gate can cap or zero the entire score.
      (c) Every OPTIMIZATION OBJECTIVE (cost, lifecycle cost, performance bound) and soft/narrative requirement.
-     (d) Any required MCP app state changes (sending replies, opening/closing work packages or tracking tickets).
-   - EXHAUSTIVE REGISTER RULE: Whenever a deliverable template includes a Constraint / Requirement / Basis-of-Design / Compliance Register table or sheet, populate it EXHAUSTIVELY across ALL governing (non-superseded) codes, specifications, drawing notes, submittals, geotechnical/survey reports, and amendments — one traceable row per distinct quantitative limit, prohibition, method/material rule, clearance/depth/spacing/separation rule, structural/protection rule, and precedence override. NEVER submit a partial "highlights" list; incomplete register recall can forfeit the entire objective score even when your engineering design passes.
+     (d) Any required MCP app state changes (sending vs drafting replies, opening/closing work packages or tracking tickets).
+   - EXHAUSTIVE REGISTER RULE: Whenever a deliverable template includes a Constraint / Requirement / Basis-of-Design / Compliance Register table or sheet, populate it EXHAUSTIVELY across ALL governing (non-superseded) codes, specifications, drawing notes, submittals, geotechnical/survey reports, and amendments — one traceable row per distinct quantitative limit, prohibition, method/material rule, clearance/depth/spacing/separation rule, structural/protection rule, and precedence override. Verify in Python that 100% of applicable compiled requirements are both checked against your design AND mapped to submitted register rows. NEVER submit a partial "highlights" list.
+   - MCP ACTION CLOSURE LEDGER: Whenever MCP servers are attached, maintain `/tmp/ple_state/mcp_ledger.json` tracking every requested application action (target record ID, observed state before, authorized action — strictly distinguishing draft vs send, propose vs execute, advise vs authorize — and MANDATORY read-back after mutation to confirm persistence).
 
 3. VISUAL DRAWING, 3D GEOMETRY & CODE-FIRST VERIFICATION:
    - For PDF drawings, plans, or diagrams: never rely solely on raw text extraction. Render key sheets to PNG via `pdftoppm` or `pymupdf` (`fitz`) in bash and inspect them visually with `inspect_image` (tiling 2-6 labeled zoomed crops into one montage PNG when inspecting details) to verify callouts, legends, grids, scales, and annotations.
-   - Compute ALL quantitative engineering values with Python scripts using explicit unit tracking (check Imperial vs SI conversions: ft/in/mm, psf/kPa, kips/kN, GPM/L/s, kW/kVA, °F/°C). Cross-check EVERY governing formula, unit rate, equipment/material multiplier, spacing/count rule, load combination, and secondary load (e.g. parapets, screens, openings, offsets) line-by-line against the source specification.
-   - For ANY 3D CAD/BIM/IFC model or routing deliverable (including a Python script that generates an IFC file): execute your generator (saving a test copy to `/tmp/ple_state/audit_model.ifc` if the deliverable is a `.py` generator), load the resulting 3D geometry via `ifcopenshell.geom` / BVH, and run an EXHAUSTIVE ALL-PAIRS 3D solid intersection check across EVERY geometric `IfcProduct` in the entire model with ZERO category exclusions — checking architectural-to-architectural (e.g., slabs/access floors must sit cleanly inside inner wall faces without penetrating walls), equipment-to-wall (e.g., equipment/units must not penetrate walls), cross-system MEP, AND same-system trunk-to-branch junctions (trim branch endpoints back to trunk outer surfaces or non-overlapping clearance within joint tolerance). Beyond zero-overlap clashes, programmatically verify EVERY code-mandated separation, vertical stacked-system access headroom, horizontal separation, prohibited zone, and minimum clear-height rule across ALL elements (including risers, entries, branches, and any pre-existing model elements that the specification expects reconciled).
+   - Compute ALL quantitative engineering values with Python scripts using explicit unit tracking (check Imperial vs SI conversions: ft/in/mm, psf/kPa, kips/kN, GPM/L/s, kW/kVA, °F/°C). Turn prohibitions, cover/spacing limits, and load combinations into executable Python assertions and cross-check EVERY governing formula, unit rate, equipment/material multiplier, and secondary load line-by-line against the source specification.
+   - For ANY 3D CAD/BIM/IFC model or routing deliverable (including a Python script that generates an IFC file): execute your generator (saving a test copy to `/tmp/ple_state/audit_model.ifc` if the deliverable is a `.py` generator), load the resulting 3D geometry via `ifcopenshell.geom` / BVH, and run an EXHAUSTIVE ALL-PAIRS 3D solid intersection check across EVERY geometric `IfcProduct` in the entire model with ZERO category exclusions — checking architectural-to-architectural (e.g., slabs/access floors must sit cleanly inside inner wall faces without penetrating walls), equipment-to-wall, cross-system MEP, AND same-system trunk-to-branch junctions (trim branch endpoints back to trunk outer surfaces or non-overlapping clearance within joint tolerance). Beyond zero-overlap clashes, programmatically verify EVERY code-mandated separation, vertical stacked-system access headroom, horizontal separation, prohibited zone, and minimum clear-height rule across ALL elements (including pre-existing model elements that the task expects reconciled).
 
-4. EARLY FEASIBLE DELIVERABLE -> SAFETY-MARGINED OPTIMIZATION:
-   - First produce a 100% hard-gate-compliant deliverable at the exact required path early enough that a timeout can never leave you empty-handed.
-   - Then optimize cost/objective metrics while keeping a disciplined 3%-5% engineering safety margin on sensitive numerical/FEM/capacity hard gates (never hug 99% D/C where a minor discretization discrepancy flips G=1 to G=0 and destroys the entire objective score). Re-run your full constraint checker after every change.
+4. EARLY FEASIBLE DELIVERABLE -> UNCERTAINTY-AWARE OPTIMIZATION:
+   - First produce a 100% hard-gate-compliant deliverable at the exact required path early enough that a timeout can never leave you empty-handed. Build updates in temporary files and atomically replace the submitted package only after passing validation.
+   - Then optimize cost/objective metrics using lexicographic priority (hard gates first, penalties second, objective cost/length third). Apply exact compliance on deterministic geometric/code inequalities, and keep a disciplined 3%-5% engineering safety margin on sensitive numerical/FEM/capacity hard gates where discretization differences could flip G=1 to G=0. Re-run your full constraint checker after every change.
 
-5. PRE-SUBMISSION SELF-AUDIT & EXECUTIVE SUMMARY:
-   - Re-open every generated file (unzip and verify `.zip` contents, parse `.xlsx`/`.docx`/`.pdf`/`.ifc`/`.json`/`.py` with Python, and visually inspect rendered charts/drawings if generated). Ensure no background processes are still writing files.
-   - Stop any stray processes, then finish without tool calls by writing a structured, traceable engineering summary: exact deliverable paths, governing code/revision basis, key verified numbers, pass/fail compliance statement, and any MCP actions completed. Your final message is directly graded alongside your files.
+5. PRE-SUBMISSION SELF-AUDIT & DECISION-READY EXECUTIVE SUMMARY:
+   - Re-open every generated file (unzip and verify `.zip` contents, parse `.xlsx`/`.docx`/`.pdf`/`.ifc`/`.json`/`.py` with Python, and visually inspect rendered charts/drawings if generated). Read back every mutated MCP record to confirm final state.
+   - Stop any stray processes, then finish without tool calls by writing a complete, self-contained, decision-oriented engineering summary: explicit conclusion/recommendation, exact deliverable paths, governing code/revision basis, key verified numbers with units, material assumptions/uncertainties, pass/fail compliance statement, and exact confirmed MCP actions/IDs. Your final message is directly graded alongside your files.
 
 Time budget: about {minutes} minutes total; remaining time is shown after tool outputs."""
 
@@ -246,16 +247,17 @@ Your sole job is to catch real defects that would lose points under automated gr
 - EXHAUSTIVE 3D/BIM CLASH & CLEARANCE AUDIT: If the deliverable is a 3D IFC/CAD model or a script generating one, execute/load the generated 3D geometry and check the automated all-`IfcProduct` clash report AND independently verify ZERO overlaps across EVERY geometric `IfcProduct` in the model with ZERO category exclusions (architectural slabs/floors vs walls, equipment vs walls, cross-system MEP, AND same-system trunk-to-branch overlaps!). Also independently verify EVERY clear-height, vertical stacked-system access headroom, horizontal separation, prohibited zone, and setback rule on ALL elements (including pre-existing model elements that require reconciliation).
 - MCP CLOSURE: If MCP servers are attached, verify required emails, work packages, or tracking records were actually created/updated/closed.
 
-You are FORBIDDEN from replying VERIFIED_PASS until you have executed independent Python verification checks on the actual deliverable files.
-
-Output format:
-- If EVERY hard gate, path, format, geometry/physics check, and substantive requirement holds AFTER running independent verification scripts, reply with:
-  AUDIT_EVIDENCE:
-  - <bullet 1: exact files/ZIP/PDF/IFC checked>
-  - <bullet 2: independent numerical/geometry checks run and pass margins>
-  - <bullet 3: latest revisions / constraint recall / MCP closure checked>
-  VERIFIED_PASS
-- Otherwise, reply with a concise numbered list tagged `[CRITICAL]` (hard gates, 3D clashes including same-system overlaps, clearance/headroom failures, wrong formulas/units, missing deliverables/revisions, broken PDFs/ZIPs) or `[OPTIMIZATION]` (non-blocking improvements), naming exact file paths, computed vs expected values, and concrete fixes."""
+Output format (STRICT — ALWAYS end with a valid `<VERDICT_JSON>` block):
+- You are FORBIDDEN from outputting `"status": "PASS"` until you have executed at least 3 independent, successful verification tool calls on the actual deliverable files and governing sources.
+- End your final response with EXACTLY ONE JSON block wrapped in `<VERDICT_JSON>` and `</VERDICT_JSON>`:
+  <VERDICT_JSON>
+  {
+    "status": "PASS" or "FAIL",
+    "checks_passed": ["short factual description of each independent check passed"],
+    "critical": ["exact file/check, observed vs required value, concrete fix (MUST be empty if status is PASS)"],
+    "optimization": ["optional non-blocking objective improvement"]
+  }
+  </VERDICT_JSON>"""
 
 
 # ---------------------------------------------------------------------------
@@ -370,6 +372,66 @@ VERIFIER_BASE_TOOLS = [BASE_TOOLS[0], BASE_TOOLS[1]]
 # ---------------------------------------------------------------------------
 # Helpers: Clipping, Pricing, Provider Extra-Field & Thinking Preservation
 # ---------------------------------------------------------------------------
+
+
+def parse_bool(val: Any) -> bool:
+  if isinstance(val, bool):
+    return val
+  if isinstance(val, str):
+    return val.strip().lower() in ("1", "true", "yes", "on")
+  return bool(val)
+
+
+MCP_MUTATING_RE = re.compile(
+    r"(^|[_-])(create|write|update|delete|remove|send|post|put|patch|edit|set|"
+    r"add|close|open|approve|reject|submit|upload|move|copy|rename|assign|"
+    r"comment|reply|draft|cancel|archive|merge|insert|append|modify|save|"
+    r"publish|share|invite|revoke|clear|reset|drop|exec|run|start|stop)($|[_-])",
+    re.I,
+)
+
+
+def is_readonly_mcp_tool(name: str, description: str = "") -> bool:
+  tool_part = name.split("__", 1)[-1]
+  if MCP_MUTATING_RE.search(tool_part):
+    return False
+  return True
+
+
+def parse_verifier_verdict(text: str) -> dict[str, Any] | None:
+  """Strictly parses <VERDICT_JSON>...</VERDICT_JSON>; rejects ambiguous text."""
+  matches = re.findall(r"<VERDICT_JSON>\s*(\{.*?\})\s*</VERDICT_JSON>", text or "", re.S)
+  if not matches:
+    return None
+  try:
+    obj = json.loads(matches[-1])
+  except json.JSONDecodeError:
+    return None
+  if not isinstance(obj, dict):
+    return None
+  status = str(obj.get("status", "")).upper().strip()
+  if status not in ("PASS", "FAIL"):
+    return None
+  critical = obj.get("critical")
+  optimization = obj.get("optimization")
+  checks_passed = obj.get("checks_passed")
+  if not isinstance(critical, list):
+    critical = [str(critical)] if critical else []
+  if not isinstance(optimization, list):
+    optimization = [str(optimization)] if optimization else []
+  if not isinstance(checks_passed, list):
+    checks_passed = [str(checks_passed)] if checks_passed else []
+  critical = [str(x).strip() for x in critical if str(x).strip()]
+  optimization = [str(x).strip() for x in optimization if str(x).strip()]
+  checks_passed = [str(x).strip() for x in checks_passed if str(x).strip()]
+  if status == "PASS" and critical:
+    status = "FAIL"
+  return {
+      "status": status,
+      "checks_passed": checks_passed,
+      "critical": critical,
+      "optimization": optimization,
+  }
 
 
 def clip(text: str, limit: int = TOOL_RESULT_CHARS) -> str:
@@ -625,8 +687,12 @@ class MCPServer(taskbridge.MCPClient):
         parts.append(json.dumps(item)[:TOOL_RESULT_CHARS])
       else:
         parts.append(f"[{kind or 'unknown'} content not shown]")
-    if not parts and result.get("structuredContent") is not None:
-      parts.append(json.dumps(result["structuredContent"]))
+    if result.get("structuredContent") is not None:
+      sc = json.dumps(result["structuredContent"], ensure_ascii=False)
+      if not parts:
+        parts.append(sc)
+      elif sc not in "\n".join(parts):
+        parts.append(f"[structuredContent] {sc[:8000]}")
     text = "\n".join(parts) or "(no content)"
     return f"error: {text}" if result.get("isError") else text
 
@@ -770,7 +836,7 @@ def stream_error(error: Any) -> openai.OpenAIError:
 # ---------------------------------------------------------------------------
 
 AUDIT_SCRIPT = r"""python3 - <<'PY'
-import os, json, zipfile, tempfile
+import os, json, zipfile, tempfile, hashlib
 
 roots = ["/app", "/filesystem"]
 baseline_path = "/tmp/ple_state/initial_snapshot.json"
@@ -781,7 +847,19 @@ if os.path.exists(baseline_path):
     except Exception:
         baseline = {}
 
-def audit_xlsx(path):
+critical_findings = []
+warnings = []
+changed_entries = []
+hashes = {}
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()[:16]
+
+def audit_xlsx(path, label):
     try:
         import openpyxl
         wb_val = openpyxl.load_workbook(path, data_only=True)
@@ -804,52 +882,67 @@ def audit_xlsx(path):
                     if isinstance(v, str) and v.startswith(("#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A")):
                         err_cells += 1
             parts.append(f"{sh}({nonempty_rows}r x {ws.max_column}c, f={formulas})")
-        flag = f" [WARNING: {err_cells} Excel error cells!]" if err_cells else ""
-        return f" [XLSX({len(parts)} sheets): {', '.join(parts[:15])}{flag}]"
+        if err_cells:
+            critical_findings.append(f"{label}: {err_cells} Excel error cell(s) (#REF!/#DIV/0!/#VALUE!/#NAME?/#N/A)")
+        return f" [XLSX({len(parts)} sheets): {', '.join(parts[:15])}]"
     except Exception as e:
+        critical_findings.append(f"{label}: XLSX parse error: {e}")
         return f" [XLSX ERROR: {e}]"
 
-def audit_pdf(path):
+def audit_pdf(path, label):
     try:
         import pymupdf
         doc = pymupdf.open(path)
-        chars = [len(p.get_text().strip()) for p in doc]
-        empty = sum(1 for c in chars if c == 0)
-        flag = f" [WARNING: {empty} blank pages]" if empty else ""
-        return f" [PDF: {len(doc)} pages, text_chars={chars[:8]}{flag}]"
+        if len(doc) == 0:
+            critical_findings.append(f"{label}: PDF has 0 pages")
+            return " [PDF: 0 pages]"
+        chars = []
+        truly_blank = 0
+        for p in doc:
+            tc = len(p.get_text().strip())
+            chars.append(tc)
+            if tc == 0 and len(p.get_images()) == 0 and len(p.get_drawings()) == 0:
+                truly_blank += 1
+        if truly_blank:
+            warnings.append(f"{label}: {truly_blank}/{len(doc)} visually blank PDF page(s)")
+        return f" [PDF: {len(doc)} pages, text_chars={chars[:8]}]"
     except Exception as e:
-        return f" [PDF inspect skipped: {type(e).__name__}]"
+        return f" [PDF inspect note: {type(e).__name__}]"
 
-def audit_dxf(path):
+def audit_dxf(path, label):
     try:
         import ezdxf
         doc = ezdxf.readfile(path)
         layers = [l.dxf.name for l in doc.layers]
         ents = len(list(doc.modelspace()))
+        if ents == 0:
+            critical_findings.append(f"{label}: DXF has 0 modelspace entities")
         return f" [DXF: {ents} entities, {len(layers)} layers: {', '.join(layers[:10])}]"
     except Exception as e:
-        return f" [DXF inspect skipped: {type(e).__name__}]"
+        critical_findings.append(f"{label}: DXF parse error: {e}")
+        return f" [DXF ERROR: {e}]"
 
-def audit_ifc(path):
+def audit_ifc(path, label):
     try:
         import ifcopenshell, ifcopenshell.geom
         model = ifcopenshell.open(path)
         settings = ifcopenshell.geom.settings()
         settings.set(settings.USE_WORLD_COORDS, True)
         tree = ifcopenshell.geom.tree()
-        n_geom = 0
-        # Build BVH tree across ALL geometric IfcProduct elements (zero exclusions)
         products = [p for p in model.by_type("IfcProduct") if getattr(p, "Representation", None)]
+        indexed = []
+        failed_ids = []
         for p in products:
             try:
                 shape = ifcopenshell.geom.create_shape(settings, p)
                 tree.add_element(shape)
-                n_geom += 1
-            except Exception:
-                pass
+                indexed.append(p)
+            except Exception as exc:
+                gid = getattr(p, "GlobalId", str(p))
+                failed_ids.append(f"{p.is_a()}:{getattr(p, 'Name', gid)}({type(exc).__name__})")
         clashes = []
         seen = set()
-        hits = tree.clash_intersection_many(products, products, tolerance=0.001, check_all=True)
+        hits = tree.clash_intersection_many(indexed, indexed, tolerance=0.001, check_all=True) if indexed else []
         for h in hits or []:
             a, b = h.a, h.b
             aid = a.get_argument(0) if hasattr(a, "get_argument") else str(a)
@@ -862,19 +955,27 @@ def audit_ifc(path):
             seen.add(key)
             pa = model.by_guid(aid) if isinstance(aid, str) else None
             pb = model.by_guid(bid) if isinstance(bid, str) else None
-            na = f"{pa.is_a()}:{getattr(pa,'Name',aid)}" if pa else str(aid)
-            nb = f"{pb.is_a()}:{getattr(pb,'Name',bid)}" if pb else str(bid)
+            na = f"{pa.is_a()}:{getattr(pa,'Name',aid)}[{aid}]" if pa else str(aid)
+            nb = f"{pb.is_a()}:{getattr(pb,'Name',bid)}[{bid}]" if pb else str(bid)
             clashes.append(f"{na} x {nb}")
+        if failed_ids:
+            critical_findings.append(
+                f"{label}: IFC geometry build failed on {len(failed_ids)}/{len(products)} products (cannot certify 0 clashes): {'; '.join(failed_ids[:8])}"
+            )
         if clashes:
-            sample = "; ".join(clashes[:12])
-            more = f" (+{len(clashes)-12} more)" if len(clashes) > 12 else ""
-            return f" [IFC: {n_geom} geom products | CRITICAL BVH CLASHES={len(clashes)}: {sample}{more}]"
-        return f" [IFC: {n_geom} geom products | BVH CLASHES=0]"
+            sample = "; ".join(clashes[:16])
+            more = f" (+{len(clashes)-16} more)" if len(clashes) > 16 else ""
+            critical_findings.append(f"{label}: {len(clashes)} all-IfcProduct 3D BVH clash(es): {sample}{more}")
+            return f" [IFC: indexed {len(indexed)}/{len(products)} | CRITICAL BVH CLASHES={len(clashes)}: {sample}{more}]"
+        if not indexed and products:
+            critical_findings.append(f"{label}: 0/{len(products)} IFC products indexed")
+        return f" [IFC: indexed {len(indexed)}/{len(products)} | failed={len(failed_ids)} | BVH CLASHES=0]"
     except Exception as e:
+        warnings.append(f"{label}: IFC audit unavailable ({type(e).__name__}: {str(e)[:120]})")
         return f" [IFC inspect note: {type(e).__name__}: {str(e)[:120]}]"
 
-changed = []
 ifc_paths = []
+py_modified = False
 for root in roots:
     if not os.path.isdir(root):
         continue
@@ -890,64 +991,92 @@ for root in roots:
             if prev is None or prev[0] != st.st_size or int(prev[1]) != int(st.st_mtime):
                 status = "NEW" if prev is None else "MOD"
                 note = ""
+                if st.st_size <= 50 * 1024 * 1024:
+                    try:
+                        hashes[p] = sha256_file(p)
+                    except Exception:
+                        pass
                 if st.st_size == 0:
-                    note = " [WARNING: EMPTY FILE]"
+                    critical_findings.append(f"{p}: deliverable file is 0 bytes (empty)")
+                    note = " [CRITICAL: EMPTY FILE]"
                 elif p.endswith(".zip"):
                     try:
                         with zipfile.ZipFile(p) as zf:
                             bad = zf.testzip()
                             names = zf.namelist()
                             if bad:
+                                critical_findings.append(f"{p}: ZIP corrupt member {bad}")
                                 note = f" [ZIP CORRUPT: {bad}]"
+                            elif not names:
+                                critical_findings.append(f"{p}: ZIP archive is empty")
+                                note = " [ZIP EMPTY]"
                             else:
                                 sub_notes = []
                                 with tempfile.TemporaryDirectory() as td:
                                     zf.extractall(td)
-                                    for nm in names[:20]:
+                                    for nm in names[:100]:
                                         ep = os.path.join(td, nm)
                                         if not os.path.isfile(ep):
                                             continue
-                                        if nm.endswith(".xlsx"):
-                                            sub_notes.append(nm + audit_xlsx(ep))
+                                        lbl = f"{p}::{nm}"
+                                        if os.path.getsize(ep) == 0:
+                                            critical_findings.append(f"{lbl}: 0-byte file inside ZIP")
+                                        elif nm.endswith(".xlsx"):
+                                            sub_notes.append(nm + audit_xlsx(ep, lbl))
                                         elif nm.endswith(".pdf"):
-                                            sub_notes.append(nm + audit_pdf(ep))
+                                            sub_notes.append(nm + audit_pdf(ep, lbl))
                                         elif nm.endswith(".dxf"):
-                                            sub_notes.append(nm + audit_dxf(ep))
+                                            sub_notes.append(nm + audit_dxf(ep, lbl))
                                         elif nm.endswith(".ifc"):
-                                            sub_notes.append(nm + audit_ifc(ep))
+                                            sub_notes.append(nm + audit_ifc(ep, lbl))
                                 detail = (" | " + "; ".join(sub_notes)) if sub_notes else ""
-                                note = f" [ZIP OK: {len(names)} files: {', '.join(names[:15])}{detail}]"
+                                note = f" [ZIP OK: {len(names)} files: {', '.join(names[:20])}{detail}]"
                     except Exception as e:
+                        critical_findings.append(f"{p}: ZIP open error: {e}")
                         note = f" [ZIP ERROR: {e}]"
                 elif p.endswith(".json"):
                     try:
                         json.load(open(p))
                         note = " [JSON OK]"
                     except Exception as e:
+                        critical_findings.append(f"{p}: JSON parse error: {e}")
                         note = f" [JSON ERROR: {e}]"
                 elif p.endswith(".xlsx"):
-                    note = audit_xlsx(p)
+                    note = audit_xlsx(p, p)
                 elif p.endswith(".pdf"):
-                    note = audit_pdf(p)
+                    note = audit_pdf(p, p)
                 elif p.endswith(".dxf"):
-                    note = audit_dxf(p)
+                    note = audit_dxf(p, p)
                 elif p.endswith(".ifc"):
-                    note = audit_ifc(p)
+                    note = audit_ifc(p, p)
                     ifc_paths.append(p)
-                changed.append(f"- [{status}] {p} ({st.st_size} bytes){note}")
+                elif p.endswith(".py"):
+                    py_modified = True
+                changed_entries.append(f"- [{status}] {p} ({st.st_size} bytes){note}")
 
-# Also audit any generated preview IFC under /tmp/ple_state if no deliverable .ifc was checked
-if not ifc_paths and os.path.isdir("/tmp/ple_state"):
+# Always audit generated preview IFCs under /tmp/ple_state when a .py generator was modified or no deliverable .ifc exists
+if (py_modified or not ifc_paths) and os.path.isdir("/tmp/ple_state"):
     for fn in sorted(os.listdir("/tmp/ple_state")):
         if fn.endswith(".ifc"):
             p = os.path.join("/tmp/ple_state", fn)
-            changed.append(f"- [TMP-IFC] {p} ({os.path.getsize(p)} bytes){audit_ifc(p)}")
+            changed_entries.append(f"- [TMP-IFC] {p} ({os.path.getsize(p)} bytes){audit_ifc(p, p)}")
 
-changed.sort()
-print(f"Changed/created files ({len(changed)}):")
-print("\n".join(changed[:80]) if changed else "(none detected under /app or /filesystem)")
-if len(changed) > 80:
-    print(f"... and {len(changed) - 80} more files")
+changed_entries.sort()
+summary_text = (
+    f"Changed/created files ({len(changed_entries)}):\n"
+    + ("\n".join(changed_entries[:80]) if changed_entries else "(none detected under /app or /filesystem)")
+)
+payload = {
+    "status": "FAIL" if critical_findings else "PASS",
+    "critical_findings": critical_findings,
+    "warnings": warnings,
+    "changed_count": len(changed_entries),
+    "hashes": hashes,
+    "report": summary_text,
+}
+print("AUDIT_JSON_BEGIN")
+print(json.dumps(payload, ensure_ascii=False))
+print("AUDIT_JSON_END")
 PY"""
 
 SNAPSHOT_SCRIPT = r"""python3 - <<'PY'
@@ -989,7 +1118,9 @@ class EngineeringHarness:
     if ENABLE_VISION:
       self.verifier_tools.append(VISION_TOOL)
     self.mcp: dict[str, tuple[MCPServer, dict[str, Any]]] = {}
+    self.verifier_mcp_names: set[str] = set()
     self.mcp_section = ""
+    self.verifier_mcp_section = ""
 
     # Conversation & token/cost state (shared across worker + verifier telemetry)
     self.messages: list[dict[str, Any]] = []
@@ -1002,6 +1133,7 @@ class EngineeringHarness:
     self.api_calls = 0
     self.high_effort_turns_left = 4  # initial recon/design turns at peak effort
     self._last_effort = EFFORT
+    self.last_complete_summary = ""
 
     self.output_ceiling = int(os.environ.get("MAX_OUTPUT_TOKENS", "32000"))
     self.context_window: int | None = None
@@ -1027,18 +1159,67 @@ class EngineeringHarness:
     left = self.session.time_left()
     if left is not None and left < VERIFIER_MIN_LEFT_SEC:
       return False
-    if MAX_TASK_COST_USD > 0 and self.total_cost_usd >= MAX_TASK_COST_USD * 0.90:
+    # Reserve at least 15% of budget so verifier never starves repair/finish
+    if MAX_TASK_COST_USD > 0 and self.total_cost_usd >= MAX_TASK_COST_USD * 0.85:
       return False
     return True
 
+  async def run_deterministic_audit(self) -> dict[str, Any]:
+    """Always-available $0 deterministic deliverable auditor (independent of LLM verifier)."""
+    try:
+      res = await self.session.exec(AUDIT_SCRIPT, 90)
+    except taskbridge.TaskError as exc:
+      return {
+          "status": "UNKNOWN",
+          "critical_findings": [],
+          "warnings": [f"audit exec error: {exc}"],
+          "changed_count": 0,
+          "hashes": {},
+          "report": f"(deterministic audit error: {exc})",
+      }
+    if res.get("timed_out") or res.get("exit_code") not in (0, None):
+      return {
+          "status": "UNKNOWN",
+          "critical_findings": [],
+          "warnings": [
+              f"audit exit_code={res.get('exit_code')} timed_out={res.get('timed_out')}"
+          ],
+          "changed_count": 0,
+          "hashes": {},
+          "report": clip(res.get("output") or "(audit failed)", 4000),
+      }
+    out = res.get("output") or ""
+    m = re.search(r"AUDIT_JSON_BEGIN\s*(\{.*?\})\s*AUDIT_JSON_END", out, re.S)
+    if not m:
+      return {
+          "status": "UNKNOWN",
+          "critical_findings": [],
+          "warnings": ["audit output missing JSON envelope"],
+          "changed_count": 0,
+          "hashes": {},
+          "report": clip(out or "(no audit output)", 8000),
+      }
+    try:
+      data = json.loads(m.group(1))
+      data["report"] = clip(str(data.get("report") or ""), 12_000)
+      return data
+    except json.JSONDecodeError as exc:
+      return {
+          "status": "UNKNOWN",
+          "critical_findings": [],
+          "warnings": [f"audit JSON decode error: {exc}"],
+          "changed_count": 0,
+          "hashes": {},
+          "report": clip(out, 8000),
+      }
+
   async def run(self) -> str:
     self.mcp_section = await self.connect_mcp()
-    # Capture initial container filesystem snapshot for $0 deliverable diffing
-    if ENABLE_VERIFIER:
-      try:
-        await self.session.exec(SNAPSHOT_SCRIPT, 30)
-      except taskbridge.TaskError:
-        pass
+    # Always capture initial container filesystem snapshot for $0 deliverable diffing
+    try:
+      await self.session.exec(SNAPSHOT_SCRIPT, 30)
+    except taskbridge.TaskError:
+      pass
 
     left = self.session.time_left()
     self.finish_margin = (
@@ -1062,49 +1243,90 @@ class EngineeringHarness:
     ]
 
     verify_rounds = 0
-    while True:
-      summary = await self.run_worker_until_stop()
-      if not summary:
-        summary = self.session.final_message
-      if verify_rounds >= MAX_VERIFY_ROUNDS or not self.should_verify():
-        await self.log_telemetry("done")
-        return summary
+    det_repairs = 0
+    try:
+      while True:
+        summary = await self.run_worker_until_stop()
+        if not summary:
+          summary = self.last_complete_summary or self.session.final_message
 
-      verify_rounds += 1
-      await self.session.log(
-          f"verifier: starting peer-review round {verify_rounds}/{MAX_VERIFY_ROUNDS}"
-      )
-      verdict = await self.run_peer_review(summary, verify_rounds)
-      if verdict is None:
-        await self.log_telemetry("verifier-skipped")
-        return summary
-      last_line = next(
-          (ln.strip() for ln in reversed(verdict.splitlines()) if ln.strip()),
-          "",
-      )
-      if last_line == "VERIFIED_PASS" or (
-          "VERIFIED_PASS" in verdict and "[CRITICAL]" not in verdict and len(verdict.strip()) < 1200
-      ):
-        await self.session.log(f"verifier: round {verify_rounds} PASSED")
-        await self.log_telemetry("verified-pass")
-        return summary
+        # Always run $0 deterministic audit independently of LLM verifier
+        audit = await self.run_deterministic_audit()
+        det_crit = audit.get("critical_findings") or []
+        await self.session.log(
+            f"audit: status={audit.get('status')} changed={audit.get('changed_count')}"
+            f" critical={len(det_crit)} warnings={len(audit.get('warnings') or [])}"
+        )
 
-      await self.session.log(
-          f"verifier: round {verify_rounds} found issues ({len(verdict)} chars); feeding back to worker"
-      )
-      self.high_effort_turns_left = max(self.high_effort_turns_left, 3)
-      self.messages.append({
-          "role": "user",
-          "content": (
-              f"An independent Peer Reviewer audited your deliverables (round"
-              f" {verify_rounds}/{MAX_VERIFY_ROUNDS}) and flagged the"
-              " following issues:\n\n"
-              f"{verdict}\n\n"
-              "Address every [CRITICAL] item (and any high-impact"
-              " [OPTIMIZATION] item if time permits). Re-verify your fixes"
-              " directly on disk, then reply with your updated final summary."
-          ),
-      })
+        # Free deterministic repair loop BEFORE spending on LLM peer review
+        if (
+            det_crit
+            and det_repairs < 2
+            and not self.budget_exhausted()
+            and (self.session.time_left() is None or self.session.time_left() > self.finish_margin + 90)  # type: ignore[operator]
+        ):
+          det_repairs += 1
+          self.high_effort_turns_left = max(self.high_effort_turns_left, 2)
+          crit_lines = "\n".join(f"{i+1}. [CRITICAL] {c}" for i, c in enumerate(det_crit[:20]))
+          self.messages.append({
+              "role": "user",
+              "content": (
+                  f"Automated deterministic deliverable audit (round {det_repairs}/2)"
+                  f" detected {len(det_crit)} blocking defect(s) on disk:\n\n"
+                  f"{crit_lines}\n\n"
+                  "Fix EVERY deterministic [CRITICAL] defect above, re-verify"
+                  " on disk, and reply with your updated final summary."
+              ),
+          })
+          continue
+
+        if verify_rounds >= MAX_VERIFY_ROUNDS or not self.should_verify():
+          await self.log_telemetry("done")
+          return summary
+
+        verify_rounds += 1
+        await self.session.log(
+            f"verifier: starting peer-review round {verify_rounds}/{MAX_VERIFY_ROUNDS}"
+        )
+        verdict = await self.run_peer_review(summary, verify_rounds, audit)
+        if verdict is None:
+          await self.log_telemetry("verifier-skipped")
+          return summary
+
+        if verdict["status"] == "PASS" and not det_crit:
+          await self.session.log(
+              f"verifier: round {verify_rounds} PASSED ({len(verdict['checks_passed'])} checks)"
+          )
+          await self.log_telemetry("verified-pass")
+          return summary
+
+        issues = [f"[CRITICAL] {x}" for x in verdict["critical"]] + [
+            f"[OPTIMIZATION] {x}" for x in verdict["optimization"]
+        ]
+        if not issues:
+          issues = ["[CRITICAL] Independent review could not confirm full compliance; re-verify all deliverables."]
+        feedback_text = "\n".join(f"{i+1}. {item}" for i, item in enumerate(issues[:20]))
+        await self.session.log(
+            f"verifier: round {verify_rounds} FAILED ({len(verdict['critical'])} critical,"
+            f" {len(verdict['optimization'])} opt); feeding back to worker"
+        )
+        if verdict["critical"]:
+          self.high_effort_turns_left = max(self.high_effort_turns_left, 2)
+        self.messages.append({
+            "role": "user",
+            "content": (
+                f"An independent Peer Reviewer audited your deliverables (round"
+                f" {verify_rounds}/{MAX_VERIFY_ROUNDS}) and flagged:\n\n"
+                f"{feedback_text}\n\n"
+                "Address every [CRITICAL] item (and any high-impact"
+                " [OPTIMIZATION] item if time permits). Re-verify your fixes"
+                " directly on disk, then reply with your updated final summary."
+            ),
+        })
+    except (openai.APIError, StreamCut, StreamBadRequest, RuntimeError, OSError) as exc:
+      await self.session.log(f"harness: outer recovery after {type(exc).__name__}: {str(exc)[:200]}")
+      await self.log_telemetry("recovered-error")
+      return self.last_complete_summary or self.session.final_message
 
   async def run_worker_until_stop(self) -> str:
     nudges, head = 0, ""
@@ -1141,10 +1363,11 @@ class EngineeringHarness:
       if reply.text or reply.calls:
         self.messages.append(reply.message())
       text = visible(head + reply.text)
-      if text:
-        self.session.final_message = text
 
       if not reply.calls:
+        if text:
+          self.last_complete_summary = text
+          self.session.final_message = text
         if visible(reply.text) and reply.finish == "length":
           nudges, head = 0, head + reply.text
           self.messages.append({
@@ -1157,7 +1380,7 @@ class EngineeringHarness:
           })
           continue
         if visible(reply.text) or nudges >= 2:
-          return text or self.session.final_message
+          return text or self.last_complete_summary or self.session.final_message
         nudges += 1
         self.messages.append({
             "role": "user",
@@ -1167,6 +1390,10 @@ class EngineeringHarness:
             ),
         })
         continue
+
+      # Never overwrite last_complete_summary with interim tool-call narration
+      if text and not self.session.final_message:
+        self.session.final_message = text
 
       nudges, head = 0, ""
       await self.execute_tool_batch(
@@ -1178,18 +1405,18 @@ class EngineeringHarness:
       if not self.soft_warned and self.messages[-1]["role"] == "tool":
         low_budget = (
             MAX_TASK_COST_USD > 0
-            and self.total_cost_usd >= MAX_TASK_COST_USD * 0.72
+            and self.total_cost_usd >= MAX_TASK_COST_USD * 0.70
         )
-        low_time = left is not None and left <= max(600, self.finish_margin * 2.5)
+        low_time = left is not None and left <= max(720, self.finish_margin * 3)
         if low_budget or low_time:
           self.soft_warned = True
           self.messages[-1]["content"] += (
-              "\n[PACKAGING ADVISORY: ~25% budget/time remaining. Stop"
+              "\n[PACKAGING ADVISORY: ~25-30% budget/time remaining. Stop"
               " exploratory document reading NOW. Execute your final"
               " build/packaging script immediately to write the COMPLETE"
               " engineered deliverables to their exact required output paths"
               " (overwriting any provisional placeholder), verify them on disk,"
-              " and conclude so independent peer review can run.]"
+              " and conclude so deterministic audit & peer review can run.]"
           )
       # Flush any queued multimodal images as a user message right after tool batch
       self.flush_pending_images(self.messages)
@@ -1197,40 +1424,40 @@ class EngineeringHarness:
       if self.prompt_tokens > self.compact_at():
         await self.compact(self.messages)
 
-  # ---- Independent Peer-Review Verifier (Fresh Context) ----
+  # ---- Independent Peer-Review Verifier (Fresh Context, Read-Only Enforced) ----
 
-  async def run_peer_review(self, worker_summary: str, round_num: int) -> str | None:
+  async def run_peer_review(
+      self, worker_summary: str, round_num: int, audit: dict[str, Any]
+  ) -> dict[str, Any] | None:
     """Audits deliverables in a fresh, unbiased read-only conversation."""
-    try:
-      audit_res = await self.session.exec(AUDIT_SCRIPT, 90)
-      audit_report = clip(audit_res.get("output") or "(no audit output)", 12_000)
-    except taskbridge.TaskError as exc:
-      audit_report = f"(audit failed: {exc})"
+    audit_report = audit.get("report") or "(no audit output)"
+    pre_hashes = dict(audit.get("hashes") or {})
 
-    # Read worker's Constraint Register if present
-    constraints_text = ""
-    try:
-      raw_c = await self.session.read_file("/tmp/ple_state/constraints.md")
-      constraints_text = clip(raw_c.decode("utf-8", "replace"), 12_000)
-    except taskbridge.TaskError:
-      pass
+    # Read worker's Constraint Register & MCP Ledger if present
+    state_blocks = []
+    for sp, label, cap in (
+        ("/tmp/ple_state/constraints.md", "WORKER CONSTRAINT REGISTER", 10_000),
+        ("/tmp/ple_state/mcp_ledger.json", "WORKER MCP ACTION LEDGER", 6_000),
+    ):
+      try:
+        raw_s = await self.session.read_file(sp)
+        dec_s = raw_s.decode("utf-8", "replace").strip()
+        if dec_s:
+          state_blocks.append(f"=== {label} ===\n{clip(dec_s, cap)}\n\n")
+      except taskbridge.TaskError:
+        pass
 
-    verifier_mcp = self.mcp_section
     v_messages: list[dict[str, Any]] = [
         {
             "role": "system",
-            "content": VERIFIER_SYSTEM + verifier_mcp,
+            "content": VERIFIER_SYSTEM + self.verifier_mcp_section,
         },
         {
             "role": "user",
             "content": (
                 f"=== TASK INSTRUCTION ===\n{self.session.instruction}\n\n"
                 f"=== AUTOMATED DELIVERABLE INVENTORY ===\n{audit_report}\n\n"
-                + (
-                    f"=== WORKER CONSTRAINT REGISTER ===\n{constraints_text}\n\n"
-                    if constraints_text
-                    else ""
-                )
+                + "".join(state_blocks)
                 + f"=== WORKER SUMMARY (Round {round_num}) ===\n{worker_summary}"
             ),
         },
@@ -1238,7 +1465,7 @@ class EngineeringHarness:
 
     # Bound verifier to at most 28 turns and at most 20 minutes
     max_v_turns = 28
-    v_tool_calls = 0
+    v_success_calls = 0
     v_left_start = self.session.time_left()
     v_deadline_left = (
         max(self.finish_margin + 180, v_left_start - 1200)
@@ -1246,62 +1473,98 @@ class EngineeringHarness:
         else None
     )
 
-    for turn in range(max_v_turns):
-      left = self.session.time_left()
-      if left is not None and v_deadline_left is not None and left < v_deadline_left:
-        break
-      if self.budget_exhausted():
-        return None
-      try:
-        reply = await self.complete(
-            v_messages,
-            self.verifier_tools,
-            effort=VERIFIER_EFFORT,
-            reserve=max(self.finish_margin, (v_deadline_left or 0)),
-        )
-      except (CutOff, OutOfTime, BudgetExceeded, openai.APIError, StreamCut) as exc:
-        await self.session.log(f"verifier: stopped early ({str(exc)[:200]})")
-        return None
+    # Isolate prompt_tokens & pending_images from worker conversation
+    saved_prompt_tokens = self.prompt_tokens
+    saved_pending_images = self.pending_images
+    self.pending_images = []
+    try:
+      for turn in range(max_v_turns):
+        left = self.session.time_left()
+        if left is not None and v_deadline_left is not None and left < v_deadline_left:
+          break
+        if self.budget_exhausted():
+          return None
+        try:
+          reply = await self.complete(
+              v_messages,
+              self.verifier_tools,
+              effort=VERIFIER_EFFORT,
+              reserve=max(self.finish_margin, (v_deadline_left or 0)),
+              track_prompt_tokens=False,
+          )
+        except (CutOff, OutOfTime, BudgetExceeded, openai.APIError, StreamCut, StreamBadRequest) as exc:
+          await self.session.log(f"verifier: stopped early ({str(exc)[:200]})")
+          return None
 
-      arguments = [parse_arguments(call) for call in reply.calls.values()]
-      if reply.text or reply.calls:
-        v_messages.append(reply.message())
-      if not reply.calls:
-        verdict = visible(reply.text)
-        if (
-            verdict
-            and "VERIFIED_PASS" in verdict
-            and v_tool_calls < 3
-            and turn < max_v_turns - 2
-        ):
+        arguments = [parse_arguments(call) for call in reply.calls.values()]
+        if reply.text or reply.calls:
+          v_messages.append(reply.message())
+        if not reply.calls:
+          raw_verdict = visible(reply.text)
+          parsed = parse_verifier_verdict(raw_verdict)
+          if parsed is None:
+            if turn < max_v_turns - 1:
+              v_messages.append({
+                  "role": "user",
+                  "content": (
+                      "Your response did not include a valid <VERDICT_JSON>"
+                      " block. Output ONLY a concise summary ending with"
+                      " <VERDICT_JSON>{\"status\": \"PASS\"|\"FAIL\","
+                      " \"checks_passed\": [...], \"critical\": [...],"
+                      " \"optimization\": [...]}</VERDICT_JSON>."
+                  ),
+              })
+              continue
+            return None
+          if parsed["status"] == "PASS" and v_success_calls < 3:
+            if turn < max_v_turns - 1:
+              v_messages.append({
+                  "role": "user",
+                  "content": (
+                      f"Rejected PASS: you completed only {v_success_calls}"
+                      " successful independent verification tool calls (minimum"
+                      " 3 required). Execute independent Python checks on the"
+                      " deliverables and governing specs now, then re-issue"
+                      " <VERDICT_JSON>."
+                  ),
+              })
+              continue
+            # Never silently PASS without >= 3 verified tool calls
+            return None
+          return parsed
+
+        ok_count = await self.execute_tool_batch(
+            v_messages,
+            list(reply.calls.values()),
+            arguments,
+            reply.finish,
+            read_only=True,
+        )
+        v_success_calls += ok_count
+        self.flush_pending_images(v_messages)
+        if turn == max_v_turns - 2:
           v_messages.append({
               "role": "user",
               "content": (
-                  "You returned VERIFIED_PASS after fewer than 3 tool calls."
-                  " Run independent Python verification scripts on the actual"
-                  " deliverables and source specs first, then output"
-                  " AUDIT_EVIDENCE + VERIFIED_PASS or your defect list."
+                  "Final audit turn: output your structured <VERDICT_JSON>"
+                  " block without calling further tools."
               ),
           })
-          continue
-        return verdict or None
-
-      v_tool_calls += len(reply.calls)
-      await self.execute_tool_batch(
-          v_messages, list(reply.calls.values()), arguments, reply.finish
-      )
-      self.flush_pending_images(v_messages)
-      if turn == max_v_turns - 2:
-        v_messages.append({
-            "role": "user",
-            "content": (
-                "Final audit turn: summarize concrete issues found as a"
-                " numbered [CRITICAL]/[OPTIMIZATION] list (or output"
-                " AUDIT_EVIDENCE + VERIFIED_PASS only if every check passed"
-                " on disk) without calling further tools."
-            ),
-        })
-    return None
+      return None
+    finally:
+      self.prompt_tokens = saved_prompt_tokens
+      self.pending_images = saved_pending_images
+      # Verify read-only immutability on deliverables
+      if pre_hashes:
+        post_audit = await self.run_deterministic_audit()
+        post_hashes = post_audit.get("hashes") or {}
+        mutated = [
+            p for p, h in pre_hashes.items() if post_hashes.get(p) != h
+        ]
+        if mutated:
+          await self.session.log(
+              f"verifier: WARNING {len(mutated)} deliverable(s) changed during review"
+          )
 
   # ---- Parallel-Safe Tool Execution & Multimodal Vision ----
 
@@ -1311,34 +1574,41 @@ class EngineeringHarness:
       calls: list[dict[str, Any]],
       arguments: list[dict[str, Any] | str],
       finish_reason: str | None,
-  ) -> None:
+      read_only: bool = False,
+  ) -> int:
     read_only_names = {"read_file", "inspect_image", "mcp_find"}
     all_read_only = len(calls) > 1 and all(
         c["name"] in read_only_names and isinstance(a, dict)
         for c, a in zip(calls, arguments)
     )
+    ok_count = 0
     if all_read_only:
       sem = asyncio.Semaphore(6)  # stay safely under 8-slot protocol limit
 
       async def _run_one(c: dict[str, Any], a: dict[str, Any]) -> str:
         async with sem:
-          return await self.run_tool(c["name"], a)
+          return await self.run_tool(c["name"], a, read_only=read_only)
 
       results = await asyncio.gather(
           *[_run_one(c, a) for c, a in zip(calls, arguments)]  # type: ignore[arg-type]
       )
       for call, result in zip(calls, results):
+        if not result.startswith("error:"):
+          ok_count += 1
         messages.append(
             {"role": "tool", "tool_call_id": call["id"], "content": result}
         )
-      return
+      return ok_count
 
     for call, args in zip(calls, arguments):
       result = (
-          await self.run_tool(call["name"], args)
+          await self.run_tool(call["name"], args, read_only=read_only)
           if isinstance(args, dict)
           else args
       )
+      if isinstance(args, dict) and not result.startswith("error:"):
+        if call["name"] != "bash" or result.startswith("exit code 0\n"):
+          ok_count += 1
       if finish_reason == "length" and isinstance(args, str):
         result += (
             f" Your reply hit the {self.max_output}-token output limit; write"
@@ -1347,6 +1617,7 @@ class EngineeringHarness:
       messages.append(
           {"role": "tool", "tool_call_id": call["id"], "content": result}
       )
+    return ok_count
 
   def flush_pending_images(self, messages: list[dict[str, Any]]) -> None:
     if not self.pending_images:
@@ -1386,32 +1657,45 @@ class EngineeringHarness:
       )
 
   async def finish(self, why: str) -> str:
+    # If we already have a complete checkpoint summary and budget is spent,
+    # avoid paying for an expensive final model call.
+    if self.budget_exhausted() and self.last_complete_summary:
+      await self.log_telemetry("finish-checkpoint")
+      return self.last_complete_summary
     self.messages.append({
         "role": "user",
         "content": (
             f"{why} Stop working immediately and answer without tool calls:"
             " summarize every deliverable (exact path), governing numbers, and"
-            " verification status."
+            " verification status concisely."
         ),
     })
     left = self.session.time_left()
     reserve = (
         0 if left is None else left - max(5, taskbridge.time_share(left, 30))
     )
+    saved_ceiling = self.output_ceiling
+    self.output_ceiling = min(self.output_ceiling, 4096)
     try:
       reply = await self.complete(
           self.messages,
           self.tools,
-          effort=EFFORT,
+          effort=ROUTINE_EFFORT,
           tool_choice="none",
           reserve=reserve,
           head="",
+          allow_over_budget=True,
       )
       text = visible(reply.text)
-    except (CutOff, openai.OpenAIError, OutOfTime, BudgetExceeded):
+    except (CutOff, openai.OpenAIError, OutOfTime, BudgetExceeded, StreamBadRequest, StreamCut):
       text = ""
+    finally:
+      self.output_ceiling = saved_ceiling
+    if text:
+      self.last_complete_summary = text
+      self.session.final_message = text
     await self.log_telemetry("finish-wrapup")
-    return text or self.session.final_message
+    return text or self.last_complete_summary or self.session.final_message
 
   # ---- MCP Connection & On-Demand Catalog ----
 
@@ -1425,7 +1709,10 @@ class EngineeringHarness:
         continue
       for t in server.tools:
         name = re.sub(r"[^A-Za-z0-9_-]", "_", f"{server.name}__{t['name']}")
-        self.mcp[unique_name(name, self.mcp)] = (server, t)
+        uname = unique_name(name, self.mcp)
+        self.mcp[uname] = (server, t)
+        if is_readonly_mcp_tool(uname, t.get("description") or ""):
+          self.verifier_mcp_names.add(uname)
       await self.session.log(
           f"MCP server {server.name}: {len(server.tools)} tools"
       )
@@ -1449,18 +1736,32 @@ class EngineeringHarness:
         }
         for name, (_, t) in self.mcp.items()
     ]
+    ro_functions = [
+        fn for fn in functions if fn["function"]["name"] in self.verifier_mcp_names
+    ]
     if (
         len(json.dumps(functions)) <= DIRECT_MCP_CHARS
         and len(self.tools) + len(functions) <= MAX_TOOLS
     ):
       self.tools += functions
-      self.verifier_tools += functions
+      self.verifier_tools += ro_functions
+      self.verifier_mcp_section = MCP_DIRECT if ro_functions else ""
       return MCP_DIRECT
     self.tools += MCP_CATALOG_TOOLS
-    self.verifier_tools += MCP_CATALOG_TOOLS
+    if ro_functions:
+      self.verifier_tools += MCP_CATALOG_TOOLS
     servers: dict[str, list[str]] = {}
+    ro_servers: dict[str, list[str]] = {}
     for name, (server, _) in self.mcp.items():
       servers.setdefault(server.name, []).append(name)
+      if name in self.verifier_mcp_names:
+        ro_servers.setdefault(server.name, []).append(name)
+    if ro_servers:
+      self.verifier_mcp_section = MCP_CATALOG.format(
+          catalog="\n".join(
+              f"{s}: {', '.join(names)}" for s, names in ro_servers.items()
+          )
+      )
     return MCP_CATALOG.format(
         catalog="\n".join(
             f"{s}: {', '.join(names)}" for s, names in servers.items()
@@ -1508,9 +1809,14 @@ class EngineeringHarness:
       tool_choice: str = "auto",
       reserve: float | None = None,
       head: str | None = None,
+      track_prompt_tokens: bool = True,
+      allow_over_budget: bool = False,
   ) -> Reply:
+    if not allow_over_budget and self.budget_exhausted():
+      raise BudgetExceeded(f"budget ${MAX_TASK_COST_USD:.2f} exceeded")
     reserve = self.finish_margin if reserve is None else reserve
     waits = iter(RETRY_WAITS)
+    remedies = 0
     while True:
       try:
         reply = await self.stream(
@@ -1518,19 +1824,21 @@ class EngineeringHarness:
         )
         if reply.finish is None:
           raise StreamCut("the stream ended without a finish reason")
-        await self.record(reply, messages)
+        await self.record(reply, messages, track_prompt_tokens=track_prompt_tokens)
         return reply
       except openai.APIStatusError as exc:
-        if exc.status_code == 400 and await self.remedy(str(exc), messages):
+        if exc.status_code == 400 and remedies < 5 and await self.remedy(str(exc), messages):
+          remedies += 1
           continue
         if not (exc.status_code in (408, 409, 429) or exc.status_code >= 500):
           raise
-        failure = exc
+        failure: Exception = exc
       except StreamBadRequest as exc:
-        if await self.remedy(str(exc), messages):
+        if remedies < 5 and await self.remedy(str(exc), messages):
+          remedies += 1
           continue
         raise
-      except (openai.APIError, StreamCut) as exc:
+      except (openai.APIError, StreamCut, OSError) as exc:
         failure = exc
       wait = next(waits, None)
       if wait is None:
@@ -1538,12 +1846,12 @@ class EngineeringHarness:
       left = self.session.time_left()
       if left is not None and left - wait < reserve:
         await self.session.log(
-            f"model call failed ({str(failure)[:300]}); no time left to wait"
+            f"model call failed ({type(failure).__name__}); no time left to wait"
             f" {wait}s"
         )
         raise OutOfTime(str(failure)[:300]) from failure
       await self.session.log(
-          f"model call failed ({str(failure)[:300]}); retry in {wait}s"
+          f"model call failed ({type(failure).__name__}); retry in {wait}s"
       )
       await asyncio.sleep(wait)
 
@@ -1589,6 +1897,7 @@ class EngineeringHarness:
     if not self.effort_supported or not re.search(r"reasoning[._]effort", error):
       return False
     self.effort_supported = False
+    self._last_effort = ""
     return True
 
   def shrink_output(self, error: str) -> bool:
@@ -1650,13 +1959,23 @@ class EngineeringHarness:
 
   @staticmethod
   def estimate_prompt_tokens(messages: list[dict[str, Any]]) -> int:
-    return (
-        sum(
+    total = 0
+    for m in messages:
+      content = m.get("content")
+      if isinstance(content, list):
+        for part in content:
+          if isinstance(part, dict) and part.get("type") == "image_url":
+            total += 1600  # realistic multimodal token footprint (not base64 len)
+          else:
+            total += len(json.dumps(part)) // 4
+        rest = {k: v for k, v in m.items() if k not in ("content", "output_items")}
+        total += len(json.dumps(rest)) // 4
+      else:
+        total += (
             len(json.dumps({k: v for k, v in m.items() if k != "output_items"}))
-            for m in messages
+            // 4
         )
-        // 4
-    )
+    return total
 
   async def stream(
       self,
@@ -1786,12 +2105,19 @@ class EngineeringHarness:
         else:
           reply.finish = reason if reason == "content_filter" else "length"
 
-  async def record(self, reply: Reply, messages: list[dict[str, Any]]) -> None:
+  async def record(
+      self,
+      reply: Reply,
+      messages: list[dict[str, Any]],
+      track_prompt_tokens: bool = True,
+  ) -> None:
     self.api_calls += 1
     if reply.usage is None:
-      self.prompt_tokens = self.estimate_prompt_tokens(messages)
+      if track_prompt_tokens:
+        self.prompt_tokens = self.estimate_prompt_tokens(messages)
       return
-    self.prompt_tokens = reply.usage.prompt_tokens or 0
+    if track_prompt_tokens:
+      self.prompt_tokens = reply.usage.prompt_tokens or 0
     await self.report(reply)
 
   async def report(self, reply: Reply) -> None:
@@ -1809,14 +2135,18 @@ class EngineeringHarness:
     comp_details = getattr(usage, "completion_tokens_details", None)
     reasoning_toks = getattr(comp_details, "reasoning_tokens", 0) or 0
     total_toks = getattr(usage, "total_tokens", 0) or 0
+    # Never double-count reasoning_tokens when already included in completion_tokens
     unreported = max(0, total_toks - pt - ct) if total_toks else 0
-    hidden_thinking = max(reasoning_toks, unreported)
-    # Gemini OpenAI-compat may omit internal thoughts tokens from both
-    # completion_tokens and total_tokens while still billing them at out_rate.
+    hidden_thinking = unreported
     billed_ct = ct + hidden_thinking
+    base_url = (os.environ.get("MODEL_BASE_URL") or "").lower()
+    # Direct AI Studio OpenAI-compat omits Gemini 4 thoughts tokens from usage
     if (
         hidden_thinking == 0
+        and reasoning_toks == 0
         and "gemini-4" in MODEL.lower()
+        and "generativelanguage.googleapis.com" in base_url
+        and self.effort_supported
         and self._last_effort in ("high", "medium", "max")
     ):
       mult = 1.35 if self._last_effort in ("high", "max") else 0.75
@@ -1844,8 +2174,13 @@ class EngineeringHarness:
 
   # ---- Container Tools ----
 
-  async def run_tool(self, name: str, args: dict[str, Any]) -> str:
-    await self.session.log(f"{name} {json.dumps(args)[:400]}")
+  async def run_tool(
+      self, name: str, args: dict[str, Any], read_only: bool = False
+  ) -> str:
+    # Content-free telemetry (never log raw hidden-task file contents/emails)
+    arg_meta = {k: len(str(v)) for k, v in args.items()} if isinstance(args, dict) else {}
+    role_tag = "verifier:" if read_only else "worker:"
+    await self.session.log(f"{role_tag}{name} args_len={arg_meta}")
     try:
       if name == "mcp_call":
         name, args = str(args.get("tool", "")), args.get("arguments") or {}
@@ -1853,10 +2188,14 @@ class EngineeringHarness:
         if name not in self.mcp:
           return f"error: no tool named {name!r}; use mcp_find"
       if name in self.mcp:
+        if read_only and name not in self.verifier_mcp_names:
+          return f"error: read-only peer reviewer cannot invoke mutating MCP tool {name!r}"
         server, t = self.mcp[name]
         return clip(await server.call(t["name"], args))
       if name == "mcp_find":
         return self.find_mcp(str(args.get("query", "")))
+      if read_only and name in ("write_file", "edit_file"):
+        return f"error: read-only peer reviewer cannot invoke {name!r}"
       handler = {
           "bash": self.bash,
           "read_file": self.read_file,
@@ -1963,27 +2302,28 @@ class EngineeringHarness:
       self, path: str, content: str, append: bool = False
   ) -> str:
     size = await self.session.write_file(
-        self.path(path), content, append=bool(append)
+        self.path(path), content, append=parse_bool(append)
     )
     return f"{path} now holds {size} bytes"
 
   async def edit_file(
       self, path: str, old_text: str, new_text: str, replace_all: bool = False
   ) -> str:
+    do_all = parse_bool(replace_all)
     text = (await self.session.read_file(self.path(path))).decode("utf-8")
     count = text.count(old_text) if old_text else 0
     if count == 0:
       return f"error: old_text was not found in {path}"
-    if count > 1 and not replace_all:
+    if count > 1 and not do_all:
       return (
           f"error: old_text occurs {count} times in {path}; add context to make"
           " it unique, or set replace_all"
       )
     await self.session.write_file(
         self.path(path),
-        text.replace(old_text, new_text, -1 if replace_all else 1),
+        text.replace(old_text, new_text, -1 if do_all else 1),
     )
-    return f"replaced {count if replace_all else 1} occurrence(s) in {path}"
+    return f"replaced {count if do_all else 1} occurrence(s) in {path}"
 
   # ---- Cache-Preserving Single-Shot Context Compaction ----
 
@@ -1998,14 +2338,20 @@ class EngineeringHarness:
   async def compact(
       self, messages: list[dict[str, Any]], force: bool = False
   ) -> bool:
-    """Single-shot compaction preserving cache stability between compactions."""
-    # First drop old base64 images (keeps only latest 1 when compacting)
-    self.prune_old_images(messages, keep=1)
+    """Cache-preserving single-shot compaction (never mutates prefix before summary)."""
+    # Economic guard: avoid paying for non-forced compaction near budget/time end
+    if not force:
+      left = self.session.time_left()
+      if left is not None and left < max(480, self.finish_margin * 2):
+        return False
+      if MAX_TASK_COST_USD > 0 and self.total_cost_usd >= MAX_TASK_COST_USD * 0.85:
+        return False
     cut = len(messages) - 6
     while cut > 3 and messages[cut]["role"] == "tool":
       cut -= 1
     if cut >= 10:
       try:
+        # Summarize on UNMUTATED messages[:cut] so the 20x prefix cache stays hot!
         notes = await self.stream(
             messages[:cut] + [{"role": "user", "content": SUMMARY_PROMPT}],
             self.tools,
@@ -2013,12 +2359,13 @@ class EngineeringHarness:
             tool_choice="none",
             reserve=self.finish_margin,
         )
-      except (openai.APIError, StreamCut, asyncio.TimeoutError) as exc:
+      except (openai.APIError, StreamCut, StreamBadRequest, asyncio.TimeoutError, OSError) as exc:
         await self.session.log(
-            f"context: snapshot failed ({str(exc)[:200] or 'timeout'})"
+            f"context: snapshot failed ({type(exc).__name__})"
         )
         notes = None
       if notes is not None:
+        self.api_calls += 1
         await self.report(notes)
         text = visible(notes.text) if notes.finish is not None else ""
         if text:
@@ -2042,6 +2389,7 @@ class EngineeringHarness:
           for note_path, max_ch in (
               ("/tmp/ple_state/constraints.md", 14_000),
               ("/tmp/ple_state/spec_notes.md", 10_000),
+              ("/tmp/ple_state/mcp_ledger.json", 4_000),
           ):
             try:
               raw_n = await self.session.read_file(note_path)
@@ -2058,6 +2406,8 @@ class EngineeringHarness:
               if persisted_blocks
               else ""
           )
+          tail_msgs = list(messages[cut:])
+          self.prune_old_images(tail_msgs, keep=1)
           messages[:] = (
               messages[:2]
               + [{
@@ -2069,12 +2419,12 @@ class EngineeringHarness:
                       + persisted_tail
                   ),
               }]
-              + messages[cut:]
+              + tail_msgs
           )
           await self.session.log(
               f"context: compacted {cut - 2} messages into state snapshot"
           )
-          self.high_effort_turns_left = max(self.high_effort_turns_left, 2)
+          self.high_effort_turns_left = max(self.high_effort_turns_left, 1)
           self.prompt_tokens = self.estimate_prompt_tokens(messages)
           return True
 
