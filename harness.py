@@ -1218,12 +1218,15 @@ class EngineeringHarness:
     self.high_effort_turns_left = 4  # initial recon/design turns at peak effort
     self._last_effort = EFFORT
     self.last_complete_summary = ""
+    self.mcp_mutated = False
 
     self.output_ceiling = int(os.environ.get("MAX_OUTPUT_TOKENS", "32000"))
     self.context_window: int | None = None
     self.max_output = self.output_ceiling
     self.token_limit = "max_completion_tokens"
-    self.effort_supported = True
+    self.effort_supported = not any(
+        m in MODEL.lower() for m in ("gemma", "llama")
+    )
     self.responses = MODEL.lower().startswith(RESPONSES_MODELS)
     self.finish_margin = FINISH_MARGIN_SEC
     self.soft_warned = False
@@ -1328,6 +1331,7 @@ class EngineeringHarness:
 
     verify_rounds = 0
     det_repairs = 0
+    zero_work_nudges = 0
     try:
       while True:
         summary = await self.run_worker_until_stop()
@@ -1341,6 +1345,33 @@ class EngineeringHarness:
             f"audit: status={audit.get('status')} changed={audit.get('changed_count')}"
             f" critical={len(det_crit)} warnings={len(audit.get('warnings') or [])}"
         )
+
+        # Guard against premature narration exits (common in open-weight models
+        # that state "I will now..." without emitting a tool call)
+        if (
+            audit.get("changed_count", 0) == 0
+            and not self.mcp_mutated
+            and zero_work_nudges < 3
+            and len(self.session.instruction.strip()) >= 350
+            and not self.budget_exhausted()
+            and (self.session.time_left() is None or self.session.time_left() > self.finish_margin + 120)  # type: ignore[operator]
+        ):
+          zero_work_nudges += 1
+          await self.session.log(
+              f"harness: premature stop with 0 deliverables on disk; nudging worker ({zero_work_nudges}/3)"
+          )
+          self.messages.append({
+              "role": "user",
+              "content": (
+                  "You stopped without creating or modifying any deliverable"
+                  " files on disk (0 files changed) and without completing any"
+                  " MCP application actions. Do NOT narrate plans without tool"
+                  " calls — immediately invoke tools (bash, read_file,"
+                  " write_file, inspect_image, or MCP tools) to execute your"
+                  " work and write every required deliverable to disk."
+              ),
+          })
+          continue
 
         # Free deterministic repair loop BEFORE spending on LLM peer review
         if (
@@ -1978,7 +2009,9 @@ class EngineeringHarness:
     return True
 
   def drop_effort(self, error: str) -> bool:
-    if not self.effort_supported or not re.search(r"reasoning[._]effort", error):
+    if not self.effort_supported or not re.search(
+        r"reasoning[._]effort|thinking[\s_.-]?(?:level|budget|config)", error, re.I
+    ):
       return False
     self.effort_supported = False
     self._last_effort = ""
@@ -2274,6 +2307,8 @@ class EngineeringHarness:
       if name in self.mcp:
         if read_only and name not in self.verifier_mcp_names:
           return f"error: read-only peer reviewer cannot invoke mutating MCP tool {name!r}"
+        if not read_only and name not in self.verifier_mcp_names:
+          self.mcp_mutated = True
         server, t = self.mcp[name]
         return clip(await server.call(t["name"], args))
       if name == "mcp_find":
