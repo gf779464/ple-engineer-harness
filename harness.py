@@ -199,7 +199,7 @@ Follow this disciplined 5-phase engineering workflow:
      (b) Every HARD GATE (safety factors, code clauses, permitted vs prohibited methods, cover/depth/spacing/crossing-angle limits, zero clashes/clearances, mandatory schemas, pass/fail acceptance conditions). Breaking even ONE hard gate can cap or zero the entire score.
      (c) Every OPTIMIZATION OBJECTIVE (cost, lifecycle cost, performance bound) and soft/narrative requirement.
      (d) Any required MCP app state changes (sending vs drafting replies, opening/closing work packages or tracking tickets).
-   - EXHAUSTIVE REGISTER RULE: Whenever a deliverable template includes a Constraint / Requirement / Basis-of-Design / Compliance Register table or sheet, populate it EXHAUSTIVELY across ALL governing (non-superseded) codes, specifications, drawing notes, submittals, geotechnical/survey reports, and amendments — one traceable row per distinct quantitative limit, prohibition, method/material rule, clearance/depth/spacing/separation rule, structural/protection rule, and precedence override. Verify in Python that 100% of applicable compiled requirements are both checked against your design AND mapped to submitted register rows. NEVER submit a partial "highlights" list.
+   - ATOMIC EXHAUSTIVE REGISTER SWEEP: Whenever a deliverable template includes a Constraint / Requirement / Basis-of-Design / Compliance Register table or sheet, NEVER compress multiple limits into one summary row. Perform a systematic DOCUMENT-BY-DOCUMENT SWEEP across EVERY non-superseded project file (codes/standards, specs, RFPs, emails/addenda, drawing general notes, geotechnical/survey/as-built reports, submittals, cost/budget caps, and schedules) and emit ONE ATOMIC ROW per distinct requirement covering: (i) loads, combinations, and capacity/drift/ampacity/thermal/short-circuit limits; (ii) method/material prohibitions and permitted options; (iii) geometric/spatial limits (cover, depth, clearance, spacing, crossing angle, setbacks); (iv) existing/as-built conditions, secondary-structure transfers/anchorages, and environmental/tree/utility protections; (v) budget/capital/schedule caps and precedence/revision overrides. Multi-document engineering studies typically have 45-90+ atomic governing rows — incomplete recall forfeits the entire objective score even when your engineering design passes. Verify in Python that 100% of applicable compiled requirements are both checked against your design AND mapped to submitted register rows.
    - MCP ACTION CLOSURE LEDGER: Whenever MCP servers are attached, maintain `/tmp/ple_state/mcp_ledger.json` tracking every requested application action (target record ID, observed state before, authorized action — strictly distinguishing draft vs send, propose vs execute, advise vs authorize — and MANDATORY read-back after mutation to confirm persistence).
 
 3. VISUAL DRAWING, 3D GEOMETRY & CODE-FIRST VERIFICATION:
@@ -243,8 +243,8 @@ You receive:
 
 Your sole job is to catch real defects that would lose points under automated graders or an expert rubric judge. NEVER rubber-stamp a submission! You MUST run independent Python checks on disk before giving a verdict:
 - PATH, PACKAGING & VISUAL AUDIT: Verify exact deliverable paths, filenames, ZIP internal structure, Excel template sheet/header fidelity, and non-corrupt Office/PDF/DXF/IFC/Python files. If a PDF or DXF deliverable exists, inspect its actual pages/contents (render PDF/DXF to PNG and check with `inspect_image` if visual layout matters).
-- INDEPENDENT FORMULA, CLAUSE & REGISTER AUDIT (NO CONFIRMATION BIAS): NEVER rely on or import the colleague's `/tmp/` solver scripts as ground truth. Read the governing source specifications/drawings/addenda directly and independently verify in Python: (a) every governing equation, load combination, unit conversion, method prohibition, cover/depth/crossing-angle/spacing limit, and takeoff/equipment/rate calculation; (b) secondary loads, geometry/elevations, and latest superseding document revisions; (c) safety margins on sensitive numerical/FEM limits (flag any constraint within 2% of a hard limit); (d) EXHAUSTIVE Constraint/Requirements Register completeness whenever the template includes one — cross-check every governing code/spec/drawing/submittal rule against the filed register rows and flag `[CRITICAL]` if major rule families or mandatory rows are missing.
-- EXHAUSTIVE 3D/BIM CLASH & CLEARANCE AUDIT: If the deliverable is a 3D IFC/CAD model or a script generating one, execute/load the generated 3D geometry and check the automated all-`IfcProduct` clash report AND independently verify ZERO overlaps across EVERY geometric `IfcProduct` in the model with ZERO category exclusions (architectural slabs/floors vs walls, equipment vs walls, cross-system MEP, AND same-system trunk-to-branch overlaps!). Also independently verify EVERY clear-height, vertical stacked-system access headroom, horizontal separation, prohibited zone, and setback rule on ALL elements (including pre-existing model elements that require reconciliation).
+- INDEPENDENT FORMULA, CLAUSE & ATOMIC REGISTER AUDIT (NO CONFIRMATION BIAS): NEVER rely on or import the colleague's `/tmp/` solver scripts as ground truth. Read the governing source specifications/drawings/addenda directly and independently verify in Python: (a) every governing equation, load combination, unit conversion, method prohibition, cover/depth/crossing-angle/spacing limit, and takeoff/equipment/rate calculation; (b) secondary loads, geometry/elevations, and latest superseding document revisions; (c) safety margins on sensitive numerical/FEM limits (flag any constraint within 2% of a hard limit); (d) DOCUMENT-BY-DOCUMENT ATOMIC REGISTER AUDIT whenever the deliverable includes a Constraint/Requirements Register — iterate over EVERY non-superseded source file (specs, drawings, emails/addenda, geotech/as-built reports, budget caps, submittals) and verify that EVERY distinct quantitative limit, prohibition, as-built constraint, secondary rule, and cap has its own atomic row (never compressed summaries); flag `[CRITICAL]` with the specific missing source clauses if any governing requirements are omitted.
+- EXHAUSTIVE 3D/BIM CLASH, CONNECTIVITY & CLEARANCE AUDIT: If the deliverable is a 3D IFC/CAD model or a script generating one, execute the actual submitted generator script to load its 3D geometry and check BOTH the automated all-`IfcProduct` clash & connectivity report AND independently verify: (1) ZERO overlaps across EVERY geometric `IfcProduct` with ZERO category exclusions (slabs/floors vs walls, equipment vs walls, cross-system MEP, AND same-system trunk-to-branch overlaps); (2) SINGLE CONNECTED NETWORK (`components == 1` within joint tolerance) for every routed distribution service (never over-trim branches past joint tolerance); (3) EVERY clear-height, vertical stacked-system access headroom, horizontal separation, prohibited zone, and setback rule on ALL elements.
 - MCP CLOSURE: If MCP servers are attached, verify required emails, work packages, or tracking records were actually created/updated/closed.
 
 Output format (STRICT — ALWAYS end with a valid `<VERDICT_JSON>` block):
@@ -924,7 +924,7 @@ def audit_dxf(path, label):
 
 def audit_ifc(path, label):
     try:
-        import ifcopenshell, ifcopenshell.geom
+        import ifcopenshell, ifcopenshell.geom, re
         model = ifcopenshell.open(path)
         settings = ifcopenshell.geom.settings()
         settings.set(settings.USE_WORLD_COORDS, True)
@@ -932,11 +932,23 @@ def audit_ifc(path, label):
         products = [p for p in model.by_type("IfcProduct") if getattr(p, "Representation", None)]
         indexed = []
         failed_ids = []
+        linear_bboxes = {}
+        LINEAR_TYPES = {"IfcCableCarrierSegment", "IfcPipeSegment", "IfcDuctSegment", "IfcCableSegment"}
         for p in products:
             try:
                 shape = ifcopenshell.geom.create_shape(settings, p)
                 tree.add_element(shape)
                 indexed.append(p)
+                if p.is_a() in LINEAR_TYPES:
+                    nm = str(getattr(p, "Name", "") or "")
+                    if not re.search(r"sup|stanch|hang|brack|drop", nm, re.I):
+                        verts = shape.geometry.verts
+                        if verts and len(verts) >= 3:
+                            xs, ys, zs = verts[0::3], verts[1::3], verts[2::3]
+                            bb = (min(xs), max(xs), min(ys), max(ys), min(zs), max(zs))
+                            m_pref = re.match(r"([A-Za-z]+)", nm)
+                            grp = f"{p.is_a()}:{m_pref.group(1).upper() if m_pref else 'DEFAULT'}"
+                            linear_bboxes.setdefault(grp, []).append((nm or getattr(p, "GlobalId", "?"), bb))
             except Exception as exc:
                 gid = getattr(p, "GlobalId", str(p))
                 failed_ids.append(f"{p.is_a()}:{getattr(p, 'Name', gid)}({type(exc).__name__})")
@@ -958,24 +970,63 @@ def audit_ifc(path, label):
             na = f"{pa.is_a()}:{getattr(pa,'Name',aid)}[{aid}]" if pa else str(aid)
             nb = f"{pb.is_a()}:{getattr(pb,'Name',bid)}[{bid}]" if pb else str(bid)
             clashes.append(f"{na} x {nb}")
+        # Check 3D connectivity (BFS within 0.25m joint tolerance) per routed distribution service
+        conn_issues = []
+        tol_m = 0.25
+        for grp, items in sorted(linear_bboxes.items()):
+            n = len(items)
+            if n < 2:
+                continue
+            adj = [[] for _ in range(n)]
+            for i in range(n):
+                x0, x1, y0, y1, z0, z1 = items[i][1]
+                for j in range(i + 1, n):
+                    ax0, ax1, ay0, ay1, az0, az1 = items[j][1]
+                    dx = max(0.0, max(x0 - ax1, ax0 - x1))
+                    dy = max(0.0, max(y0 - ay1, ay0 - y1))
+                    dz = max(0.0, max(z0 - az1, az0 - z1))
+                    if (dx * dx + dy * dy + dz * dz) <= (tol_m * tol_m):
+                        adj[i].append(j)
+                        adj[j].append(i)
+            vis = [False] * n
+            comps = []
+            for i in range(n):
+                if vis[i]:
+                    continue
+                q = [i]
+                vis[i] = True
+                csize = 0
+                while q:
+                    u = q.pop()
+                    csize += 1
+                    for v in adj[u]:
+                        if not vis[v]:
+                            vis[v] = True
+                            q.append(v)
+                comps.append(csize)
+            if len(comps) > 1:
+                msg = f"{grp}: {len(comps)} disconnected components (largest {max(comps)}/{n} segments at <=250mm gap)"
+                conn_issues.append(msg)
+                critical_findings.append(f"{label}: IFC routing connectivity failure: {msg}")
         if failed_ids:
             critical_findings.append(
                 f"{label}: IFC geometry build failed on {len(failed_ids)}/{len(products)} products (cannot certify 0 clashes): {'; '.join(failed_ids[:8])}"
             )
+        conn_note = f" | DISCONNECTED={len(conn_issues)} ({'; '.join(conn_issues[:4])})" if conn_issues else ""
         if clashes:
             sample = "; ".join(clashes[:16])
             more = f" (+{len(clashes)-16} more)" if len(clashes) > 16 else ""
             critical_findings.append(f"{label}: {len(clashes)} all-IfcProduct 3D BVH clash(es): {sample}{more}")
-            return f" [IFC: indexed {len(indexed)}/{len(products)} | CRITICAL BVH CLASHES={len(clashes)}: {sample}{more}]"
+            return f" [IFC: indexed {len(indexed)}/{len(products)} | CRITICAL BVH CLASHES={len(clashes)}: {sample}{more}{conn_note}]"
         if not indexed and products:
             critical_findings.append(f"{label}: 0/{len(products)} IFC products indexed")
-        return f" [IFC: indexed {len(indexed)}/{len(products)} | failed={len(failed_ids)} | BVH CLASHES=0]"
+        return f" [IFC: indexed {len(indexed)}/{len(products)} | failed={len(failed_ids)} | BVH CLASHES=0{conn_note}]"
     except Exception as e:
         warnings.append(f"{label}: IFC audit unavailable ({type(e).__name__}: {str(e)[:120]})")
         return f" [IFC inspect note: {type(e).__name__}: {str(e)[:120]}]"
 
 ifc_paths = []
-py_modified = False
+py_ifc_generators = []
 for root in roots:
     if not os.path.isdir(root):
         continue
@@ -1051,11 +1102,44 @@ for root in roots:
                     note = audit_ifc(p, p)
                     ifc_paths.append(p)
                 elif p.endswith(".py"):
-                    py_modified = True
+                    try:
+                        py_src = open(p, encoding="utf-8", errors="replace").read()
+                        if "ifcopenshell" in py_src and "if __name__" in py_src:
+                            py_ifc_generators.append(p)
+                    except Exception:
+                        pass
                 changed_entries.append(f"- [{status}] {p} ({st.st_size} bytes){note}")
 
-# Always audit generated preview IFCs under /tmp/ple_state when a .py generator was modified or no deliverable .ifc exists
-if (py_modified or not ifc_paths) and os.path.isdir("/tmp/ple_state"):
+# Deterministically execute any modified Python IFC generator to audit its actual output IFC
+import subprocess
+audited_from_py = False
+for gen_p in py_ifc_generators[:2]:
+    out_ifc = "/tmp/ple_state/audit_exec.ifc"
+    try:
+        if os.path.exists(out_ifc):
+            os.remove(out_ifc)
+        r_exec = subprocess.run(
+            ["python3", gen_p, out_ifc],
+            cwd=os.path.dirname(gen_p) or ".",
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        if r_exec.returncode != 0:
+            critical_findings.append(
+                f"{gen_p}: IFC generator exited with code {r_exec.returncode}: {(r_exec.stderr or r_exec.stdout)[-240:]}"
+            )
+            changed_entries.append(f"- [GEN-EXEC-FAIL] {gen_p} (rc={r_exec.returncode})")
+        elif os.path.isfile(out_ifc) and os.path.getsize(out_ifc) > 0:
+            audited_from_py = True
+            changed_entries.append(
+                f"- [GEN-EXEC-IFC] {gen_p} -> {out_ifc} ({os.path.getsize(out_ifc)} bytes){audit_ifc(out_ifc, gen_p)}"
+            )
+    except Exception as e:
+        warnings.append(f"{gen_p}: generator audit execution skipped ({type(e).__name__}: {str(e)[:120]})")
+
+# Fallback: also audit any generated preview IFC under /tmp/ple_state if not already audited
+if (not audited_from_py and not ifc_paths) and os.path.isdir("/tmp/ple_state"):
     for fn in sorted(os.listdir("/tmp/ple_state")):
         if fn.endswith(".ifc"):
             p = os.path.join("/tmp/ple_state", fn)
@@ -1167,7 +1251,7 @@ class EngineeringHarness:
   async def run_deterministic_audit(self) -> dict[str, Any]:
     """Always-available $0 deterministic deliverable auditor (independent of LLM verifier)."""
     try:
-      res = await self.session.exec(AUDIT_SCRIPT, 90)
+      res = await self.session.exec(AUDIT_SCRIPT, 120)
     except taskbridge.TaskError as exc:
       return {
           "status": "UNKNOWN",
