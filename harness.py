@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import json
 import os
 import posixpath
@@ -75,6 +76,7 @@ ENABLE_VISION = os.environ.get("ENABLE_VISION", "1") == "1"
 ENABLE_VERIFIER = os.environ.get("ENABLE_VERIFIER", "1") == "1"
 MAX_VERIFY_ROUNDS = max(0, int(os.environ.get("MAX_VERIFY_ROUNDS", "2")))
 MAX_TASK_COST_USD = float(os.environ.get("MAX_TASK_COST_USD", "0") or "0")
+MAX_WORKER_TURNS = max(0, int(os.environ.get("MAX_WORKER_TURNS", "0") or "0"))
 
 RESPONSES_MODELS = ("gpt-6",)
 RESPONSES_ONLY = re.compile(
@@ -389,13 +391,18 @@ MCP_MUTATING_RE = re.compile(
     r"publish|share|invite|revoke|clear|reset|drop|exec|run|start|stop)($|[_-])",
     re.I,
 )
+MCP_READONLY_RE = re.compile(
+    r"(^|[_-])(get|list|read|search|find|describe|query|view|inspect|check|"
+    r"fetch|count|status|show|lookup|info|summary|help|schema|ping|health)($|[_-])",
+    re.I,
+)
 
 
 def is_readonly_mcp_tool(name: str, description: str = "") -> bool:
   tool_part = name.split("__", 1)[-1]
   if MCP_MUTATING_RE.search(tool_part):
     return False
-  return True
+  return bool(MCP_READONLY_RE.search(tool_part))
 
 
 def parse_verifier_verdict(text: str) -> dict[str, Any] | None:
@@ -924,7 +931,7 @@ def audit_dxf(path, label):
 
 def audit_ifc(path, label):
     try:
-        import ifcopenshell, ifcopenshell.geom, re
+        import collections, ifcopenshell, ifcopenshell.geom, math, re
         model = ifcopenshell.open(path)
         settings = ifcopenshell.geom.settings()
         settings.set(settings.USE_WORLD_COORDS, True)
@@ -934,6 +941,7 @@ def audit_ifc(path, label):
         failed_ids = []
         linear_bboxes = {}
         LINEAR_TYPES = {"IfcCableCarrierSegment", "IfcPipeSegment", "IfcDuctSegment", "IfcCableSegment"}
+        SUPPORT_RE = re.compile(r"\b(support|stanchion|hanger|bracket|clamp|drop)\b|[_-](sup|hang|brack|stanch)[_-]", re.I)
         for p in products:
             try:
                 shape = ifcopenshell.geom.create_shape(settings, p)
@@ -941,7 +949,7 @@ def audit_ifc(path, label):
                 indexed.append(p)
                 if p.is_a() in LINEAR_TYPES:
                     nm = str(getattr(p, "Name", "") or "")
-                    if not re.search(r"sup|stanch|hang|brack|drop", nm, re.I):
+                    if not SUPPORT_RE.search(nm):
                         verts = shape.geometry.verts
                         if verts and len(verts) >= 3:
                             xs, ys, zs = verts[0::3], verts[1::3], verts[2::3]
@@ -970,34 +978,57 @@ def audit_ifc(path, label):
             na = f"{pa.is_a()}:{getattr(pa,'Name',aid)}[{aid}]" if pa else str(aid)
             nb = f"{pb.is_a()}:{getattr(pb,'Name',bid)}[{bid}]" if pb else str(bid)
             clashes.append(f"{na} x {nb}")
-        # Check 3D connectivity (BFS within 0.25m joint tolerance) per routed distribution service
+        # Heuristic 3D spatial-grid BFS connectivity check (<=250mm bbox gap); emitted as warning
         conn_issues = []
         tol_m = 0.25
+        cell_m = 1.0
         for grp, items in sorted(linear_bboxes.items()):
             n = len(items)
-            if n < 2:
+            if n < 2 or n > 5000:
                 continue
-            adj = [[] for _ in range(n)]
-            for i in range(n):
+            grid = collections.defaultdict(list)
+            for idx, (_, (x0, x1, y0, y1, z0, z1)) in enumerate(items):
+                ix0, ix1 = math.floor((x0 - tol_m) / cell_m), math.floor((x1 + tol_m) / cell_m)
+                iy0, iy1 = math.floor((y0 - tol_m) / cell_m), math.floor((y1 + tol_m) / cell_m)
+                iz0, iz1 = math.floor((z0 - tol_m) / cell_m), math.floor((z1 + tol_m) / cell_m)
+                if (ix1 - ix0 + 1) * (iy1 - iy0 + 1) * (iz1 - iz0 + 1) > 512:
+                    grid[("LARGE",)].append(idx)
+                else:
+                    for gx in range(ix0, ix1 + 1):
+                        for gy in range(iy0, iy1 + 1):
+                            for gz in range(iz0, iz1 + 1):
+                                grid[(gx, gy, gz)].append(idx)
+            adj = [set() for _ in range(n)]
+            large_idxs = grid.pop(("LARGE",), [])
+            def _connect_if_near(i, j):
                 x0, x1, y0, y1, z0, z1 = items[i][1]
-                for j in range(i + 1, n):
-                    ax0, ax1, ay0, ay1, az0, az1 = items[j][1]
-                    dx = max(0.0, max(x0 - ax1, ax0 - x1))
-                    dy = max(0.0, max(y0 - ay1, ay0 - y1))
-                    dz = max(0.0, max(z0 - az1, az0 - z1))
-                    if (dx * dx + dy * dy + dz * dz) <= (tol_m * tol_m):
-                        adj[i].append(j)
-                        adj[j].append(i)
+                ax0, ax1, ay0, ay1, az0, az1 = items[j][1]
+                dx = max(0.0, max(x0 - ax1, ax0 - x1))
+                dy = max(0.0, max(y0 - ay1, ay0 - y1))
+                dz = max(0.0, max(z0 - az1, az0 - z1))
+                if (dx * dx + dy * dy + dz * dz) <= (tol_m * tol_m):
+                    adj[i].add(j)
+                    adj[j].add(i)
+            for bucket in grid.values():
+                if len(bucket) > 1:
+                    for bi in range(len(bucket)):
+                        u = bucket[bi]
+                        for bj in range(bi + 1, len(bucket)):
+                            _connect_if_near(u, bucket[bj])
+            for u in large_idxs:
+                for v in range(n):
+                    if u != v:
+                        _connect_if_near(u, v)
             vis = [False] * n
             comps = []
             for i in range(n):
                 if vis[i]:
                     continue
-                q = [i]
+                q = collections.deque([i])
                 vis[i] = True
                 csize = 0
                 while q:
-                    u = q.pop()
+                    u = q.popleft()
                     csize += 1
                     for v in adj[u]:
                         if not vis[v]:
@@ -1005,14 +1036,14 @@ def audit_ifc(path, label):
                             q.append(v)
                 comps.append(csize)
             if len(comps) > 1:
-                msg = f"{grp}: {len(comps)} disconnected components (largest {max(comps)}/{n} segments at <=250mm gap)"
+                msg = f"{grp}: {len(comps)} bbox-proximity components (largest {max(comps)}/{n} segments at <=250mm gap)"
                 conn_issues.append(msg)
-                critical_findings.append(f"{label}: IFC routing connectivity failure: {msg}")
+                warnings.append(f"{label}: IFC connectivity warning (heuristic): {msg}")
         if failed_ids:
             critical_findings.append(
                 f"{label}: IFC geometry build failed on {len(failed_ids)}/{len(products)} products (cannot certify 0 clashes): {'; '.join(failed_ids[:8])}"
             )
-        conn_note = f" | DISCONNECTED={len(conn_issues)} ({'; '.join(conn_issues[:4])})" if conn_issues else ""
+        conn_note = f" | CONN_WARN={len(conn_issues)} ({'; '.join(conn_issues[:4])})" if conn_issues else ""
         if clashes:
             sample = "; ".join(clashes[:16])
             more = f" (+{len(clashes)-16} more)" if len(clashes) > 16 else ""
@@ -1027,6 +1058,7 @@ def audit_ifc(path, label):
 
 ifc_paths = []
 py_ifc_generators = []
+seen_inodes = set()
 for root in roots:
     if not os.path.isdir(root):
         continue
@@ -1040,6 +1072,10 @@ for root in roots:
                 continue
             prev = baseline.get(p)
             if prev is None or prev[0] != st.st_size or int(prev[1]) != int(st.st_mtime):
+                inode_key = (st.st_dev, st.st_ino)
+                if inode_key in seen_inodes:
+                    continue
+                seen_inodes.add(inode_key)
                 status = "NEW" if prev is None else "MOD"
                 note = ""
                 if st.st_size <= 50 * 1024 * 1024:
@@ -1054,7 +1090,8 @@ for root in roots:
                     try:
                         with zipfile.ZipFile(p) as zf:
                             bad = zf.testzip()
-                            names = zf.namelist()
+                            infos = zf.infolist()
+                            names = [zi.filename for zi in infos]
                             if bad:
                                 critical_findings.append(f"{p}: ZIP corrupt member {bad}")
                                 note = f" [ZIP CORRUPT: {bad}]"
@@ -1063,16 +1100,27 @@ for root in roots:
                                 note = " [ZIP EMPTY]"
                             else:
                                 sub_notes = []
+                                extracted_bytes = 0
+                                MAX_EXTRACT_BYTES = 100 * 1024 * 1024
                                 with tempfile.TemporaryDirectory() as td:
-                                    zf.extractall(td)
-                                    for nm in names[:100]:
-                                        ep = os.path.join(td, nm)
-                                        if not os.path.isfile(ep):
+                                    for zi in infos[:100]:
+                                        nm = zi.filename
+                                        if zi.is_dir() or nm.startswith("/") or ".." in nm.split("/"):
                                             continue
                                         lbl = f"{p}::{nm}"
-                                        if os.path.getsize(ep) == 0:
+                                        if zi.file_size == 0:
                                             critical_findings.append(f"{lbl}: 0-byte file inside ZIP")
-                                        elif nm.endswith(".xlsx"):
+                                            continue
+                                        if not nm.endswith((".xlsx", ".pdf", ".dxf", ".ifc")):
+                                            continue
+                                        if extracted_bytes + zi.file_size > MAX_EXTRACT_BYTES:
+                                            warnings.append(f"{p}: ZIP extraction byte cap (100 MiB) reached; remaining entries skipped")
+                                            break
+                                        extracted_bytes += zi.file_size
+                                        ep = os.path.join(td, f"m_{len(sub_notes)}_{os.path.basename(nm)}")
+                                        with zf.open(zi) as src, open(ep, "wb") as dst:
+                                            dst.write(src.read())
+                                        if nm.endswith(".xlsx"):
                                             sub_notes.append(nm + audit_xlsx(ep, lbl))
                                         elif nm.endswith(".pdf"):
                                             sub_notes.append(nm + audit_pdf(ep, lbl))
@@ -1080,6 +1128,8 @@ for root in roots:
                                             sub_notes.append(nm + audit_dxf(ep, lbl))
                                         elif nm.endswith(".ifc"):
                                             sub_notes.append(nm + audit_ifc(ep, lbl))
+                                if len(infos) > 100:
+                                    warnings.append(f"{p}: ZIP contains {len(infos)} members; audited first 100")
                                 detail = (" | " + "; ".join(sub_notes)) if sub_notes else ""
                                 note = f" [ZIP OK: {len(names)} files: {', '.join(names[:20])}{detail}]"
                     except Exception as e:
@@ -1110,31 +1160,39 @@ for root in roots:
                         pass
                 changed_entries.append(f"- [{status}] {p} ({st.st_size} bytes){note}")
 
-# Deterministically execute any modified Python IFC generator to audit its actual output IFC
+# Deterministically execute deduplicated modified Python IFC generators (bounded time & output)
 import subprocess
 audited_from_py = False
 for gen_p in py_ifc_generators[:2]:
-    out_ifc = "/tmp/ple_state/audit_exec.ifc"
     try:
-        if os.path.exists(out_ifc):
-            os.remove(out_ifc)
-        r_exec = subprocess.run(
-            ["python3", gen_p, out_ifc],
-            cwd=os.path.dirname(gen_p) or ".",
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        if r_exec.returncode != 0:
-            critical_findings.append(
-                f"{gen_p}: IFC generator exited with code {r_exec.returncode}: {(r_exec.stderr or r_exec.stdout)[-240:]}"
-            )
-            changed_entries.append(f"- [GEN-EXEC-FAIL] {gen_p} (rc={r_exec.returncode})")
-        elif os.path.isfile(out_ifc) and os.path.getsize(out_ifc) > 0:
-            audited_from_py = True
-            changed_entries.append(
-                f"- [GEN-EXEC-IFC] {gen_p} -> {out_ifc} ({os.path.getsize(out_ifc)} bytes){audit_ifc(out_ifc, gen_p)}"
-            )
+        with tempfile.TemporaryDirectory(prefix="ple_gen_") as gtd:
+            out_ifc = os.path.join(gtd, "audit_exec.ifc")
+            out_log = os.path.join(gtd, "gen.log")
+            with open(out_log, "wb") as lf:
+                r_exec = subprocess.run(
+                    ["python3", gen_p, out_ifc],
+                    cwd=os.path.dirname(gen_p) or ".",
+                    stdout=lf,
+                    stderr=subprocess.STDOUT,
+                    timeout=35,
+                )
+            with open(out_log, "rb") as lf:
+                lf.seek(0, os.SEEK_END)
+                sz = lf.tell()
+                lf.seek(max(0, sz - 16384))
+                tail_out = lf.read().decode("utf-8", "replace")
+            if r_exec.returncode != 0:
+                critical_findings.append(
+                    f"{gen_p}: IFC generator exited with code {r_exec.returncode}: {tail_out[-240:]}"
+                )
+                changed_entries.append(f"- [GEN-EXEC-FAIL] {gen_p} (rc={r_exec.returncode})")
+            elif os.path.isfile(out_ifc) and os.path.getsize(out_ifc) > 0:
+                audited_from_py = True
+                changed_entries.append(
+                    f"- [GEN-EXEC-IFC] {gen_p} -> {out_ifc} ({os.path.getsize(out_ifc)} bytes){audit_ifc(out_ifc, gen_p)}"
+                )
+            else:
+                warnings.append(f"{gen_p}: generator exited 0 without writing an IFC file to CLI output arg")
     except Exception as e:
         warnings.append(f"{gen_p}: generator audit execution skipped ({type(e).__name__}: {str(e)[:120]})")
 
@@ -1184,6 +1242,34 @@ with open("/tmp/ple_state/initial_snapshot.json", "w") as f:
 print(f"snapshotted {len(snap)} files")
 PY"""
 
+# Passive full-manifest hash snapshot (zero subprocess execution; covers additions, deletions, >50MiB)
+MANIFEST_HASH_SCRIPT = r"""python3 - <<'PY'
+import os, json, hashlib
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+manifest = {}
+for root in ("/app", "/filesystem"):
+    if not os.path.isdir(root):
+        continue
+    for dp, dns, fns in os.walk(root):
+        dns[:] = [d for d in dns if d not in (".git", "__pycache__", "node_modules", ".venv")]
+        for fn in fns:
+            p = os.path.join(dp, fn)
+            try:
+                st = os.stat(p)
+            except OSError:
+                continue
+            h = sha256_file(p) if st.st_size <= 50 * 1024 * 1024 else None
+            manifest[p] = [st.st_size, int(st.st_mtime), h]
+print("MANIFEST_JSON_BEGIN")
+print(json.dumps(manifest, sort_keys=True))
+print("MANIFEST_JSON_END")
+PY"""
+
 
 # ---------------------------------------------------------------------------
 # Core Agent & Independent Peer-Review Verifier
@@ -1231,6 +1317,9 @@ class EngineeringHarness:
     self.finish_margin = FINISH_MARGIN_SEC
     self.soft_warned = False
     self.pending_images: list[tuple[str, str, str]] = []  # (path, note, data_uri)
+    self._recent_batch_sigs: list[str] = []
+    self._worker_turns = 0
+    self.worker_capped = False
 
   # ---- Budget & Lifecycle ----
 
@@ -1300,6 +1389,23 @@ class EngineeringHarness:
           "report": clip(out, 8000),
       }
 
+  async def run_passive_manifest(self) -> dict[str, list[Any]] | None:
+    """Passive full-filesystem manifest (additions/deletions/hashes; zero exec)."""
+    try:
+      res = await self.session.exec(MANIFEST_HASH_SCRIPT, 45)
+    except taskbridge.TaskError:
+      return None
+    if res.get("timed_out") or res.get("exit_code") not in (0, None):
+      return None
+    out = res.get("output") or ""
+    m = re.search(r"MANIFEST_JSON_BEGIN\s*(\{.*?\})\s*MANIFEST_JSON_END", out, re.S)
+    if not m:
+      return None
+    try:
+      return json.loads(m.group(1))
+    except json.JSONDecodeError:
+      return None
+
   async def run(self) -> str:
     self.mcp_section = await self.connect_mcp()
     # Always capture initial container filesystem snapshot for $0 deliverable diffing
@@ -1345,6 +1451,11 @@ class EngineeringHarness:
             f"audit: status={audit.get('status')} changed={audit.get('changed_count')}"
             f" critical={len(det_crit)} warnings={len(audit.get('warnings') or [])}"
         )
+
+        # Clean terminal exit when worker hit a turn/loop cap (no futile repair rounds)
+        if self.worker_capped:
+          await self.log_telemetry("worker-capped-done")
+          return summary
 
         # Guard against premature narration exits (common in open-weight models
         # that state "I will now..." without emitting a tool call)
@@ -1408,11 +1519,17 @@ class EngineeringHarness:
           await self.log_telemetry("verifier-skipped")
           return summary
 
-        if verdict["status"] == "PASS" and not det_crit:
+        if verdict["status"] == "PASS" and audit.get("status") == "PASS" and not det_crit:
           await self.session.log(
               f"verifier: round {verify_rounds} PASSED ({len(verdict['checks_passed'])} checks)"
           )
           await self.log_telemetry("verified-pass")
+          return summary
+        if verdict["status"] == "PASS" and audit.get("status") != "PASS":
+          await self.session.log(
+              f"verifier: round {verify_rounds} passed review but deterministic audit status={audit.get('status')}; not certifying verified-pass"
+          )
+          await self.log_telemetry("audit-incomplete")
           return summary
 
         issues = [f"[CRITICAL] {x}" for x in verdict["critical"]] + [
@@ -1439,7 +1556,7 @@ class EngineeringHarness:
             ),
         })
     except (openai.APIError, StreamCut, StreamBadRequest, RuntimeError, OSError) as exc:
-      await self.session.log(f"harness: outer recovery after {type(exc).__name__}: {str(exc)[:200]}")
+      await self.session.log(f"harness: outer recovery after {type(exc).__name__}")
       await self.log_telemetry("recovered-error")
       return self.last_complete_summary or self.session.final_message
 
@@ -1453,6 +1570,12 @@ class EngineeringHarness:
         return await self.finish(
             f"Local dev cost budget (${MAX_TASK_COST_USD:.2f}) reached."
         )
+      if MAX_WORKER_TURNS > 0 and self._worker_turns >= MAX_WORKER_TURNS:
+        self.worker_capped = True
+        return await self.finish(
+            f"Worker turn limit ({MAX_WORKER_TURNS}) reached."
+        )
+      self._worker_turns += 1
       try:
         turn_effort = (
             EFFORT
@@ -1481,8 +1604,11 @@ class EngineeringHarness:
 
       if not reply.calls:
         if text:
-          self.last_complete_summary = text
-          self.session.final_message = text
+          if reply.finish != "length" and (
+              len(text) >= 200 or not self.last_complete_summary
+          ):
+            self.last_complete_summary = text
+          self.session.final_message = self.last_complete_summary or text
         if visible(reply.text) and reply.finish == "length":
           nudges, head = 0, head + reply.text
           self.messages.append({
@@ -1511,9 +1637,62 @@ class EngineeringHarness:
         self.session.final_message = text
 
       nudges, head = 0, ""
-      await self.execute_tool_batch(
-          self.messages, list(reply.calls.values()), arguments, reply.finish
+      pre_len = len(self.messages)
+      call_list = list(reply.calls.values())
+      ok_batch = await self.execute_tool_batch(
+          self.messages, call_list, arguments, reply.finish
       )
+      # Repetitive tool-call circuit breaker (full canonical args + outputs +
+      # pending image paths; detects single repeats AND alternating A/B cycles)
+      h = hashlib.sha256()
+      for c, a in zip(call_list, arguments):
+        h.update(str(c.get("name", "")).encode("utf-8", "replace"))
+        h.update(b"\x00")
+        canon = json.dumps(a, sort_keys=True, ensure_ascii=False) if isinstance(a, dict) else str(a)
+        h.update(canon.encode("utf-8", "replace"))
+        h.update(b"\x01")
+      for m in self.messages[pre_len:]:
+        if m.get("role") == "tool":
+          h.update(str(m.get("content") or "").encode("utf-8", "replace"))
+          h.update(b"\x02")
+      for img_p, img_note, _ in self.pending_images:
+        h.update(f"{img_p}:{img_note}".encode("utf-8", "replace"))
+        h.update(b"\x03")
+      sig = h.hexdigest()[:20]
+      mutating_succeeded = ok_batch > 0 and any(
+          c.get("name") in ("write_file", "edit_file")
+          or (c.get("name") in self.mcp and c.get("name") not in self.verifier_mcp_names)
+          for c in call_list
+      )
+      if mutating_succeeded and sig not in self._recent_batch_sigs:
+        self._recent_batch_sigs.clear()
+      self._recent_batch_sigs.append(sig)
+      if len(self._recent_batch_sigs) > 10:
+        self._recent_batch_sigs = self._recent_batch_sigs[-10:]
+      sig_count = self._recent_batch_sigs.count(sig)
+      ab_cycle_8 = (
+          len(self._recent_batch_sigs) >= 8
+          and self._recent_batch_sigs[-8] != self._recent_batch_sigs[-7]
+          and self._recent_batch_sigs[-8:] == self._recent_batch_sigs[-2:] * 4
+      )
+      ab_cycle_6 = (
+          len(self._recent_batch_sigs) >= 6
+          and self._recent_batch_sigs[-6] != self._recent_batch_sigs[-5]
+          and self._recent_batch_sigs[-6:] == self._recent_batch_sigs[-2:] * 3
+      )
+      if sig_count >= 7 or ab_cycle_8:
+        self.worker_capped = True
+        await self.session.log(
+            f"harness: repetitive tool-call loop detected (count={sig_count}/10 ab={ab_cycle_8}); wrapping up"
+        )
+        return await self.finish("Stopped repetitive tool-call loop.")
+      if (sig_count in (4, 5, 6) or ab_cycle_6) and self.messages[-1]["role"] == "tool":
+        self.messages[-1]["content"] += (
+            f"\n[LOOP DETECTOR: Repetitive tool-call pattern detected"
+            f" (repeats={sig_count}/10, cycle={ab_cycle_6}). Stop repeating"
+            " immediately — switch strategy, inspect the root error differently,"
+            " or write/verify your deliverables and conclude.]"
+        )
       left = self.session.time_left()
       if left is not None and self.messages[-1]["role"] == "tool":
         self.messages[-1]["content"] += f"\n[{int(left // 60)} minutes left]"
@@ -1546,7 +1725,7 @@ class EngineeringHarness:
   ) -> dict[str, Any] | None:
     """Audits deliverables in a fresh, unbiased read-only conversation."""
     audit_report = audit.get("report") or "(no audit output)"
-    pre_hashes = dict(audit.get("hashes") or {})
+    pre_manifest = await self.run_passive_manifest()
 
     # Read worker's Constraint Register & MCP Ledger if present
     state_blocks = []
@@ -1592,13 +1771,14 @@ class EngineeringHarness:
     saved_prompt_tokens = self.prompt_tokens
     saved_pending_images = self.pending_images
     self.pending_images = []
+    verdict_out: dict[str, Any] | None = None
     try:
       for turn in range(max_v_turns):
         left = self.session.time_left()
         if left is not None and v_deadline_left is not None and left < v_deadline_left:
           break
         if self.budget_exhausted():
-          return None
+          break
         try:
           reply = await self.complete(
               v_messages,
@@ -1608,8 +1788,8 @@ class EngineeringHarness:
               track_prompt_tokens=False,
           )
         except (CutOff, OutOfTime, BudgetExceeded, openai.APIError, StreamCut, StreamBadRequest) as exc:
-          await self.session.log(f"verifier: stopped early ({str(exc)[:200]})")
-          return None
+          await self.session.log(f"verifier: stopped early ({type(exc).__name__})")
+          break
 
         arguments = [parse_arguments(call) for call in reply.calls.values()]
         if reply.text or reply.calls:
@@ -1630,7 +1810,7 @@ class EngineeringHarness:
                   ),
               })
               continue
-            return None
+            break
           if parsed["status"] == "PASS" and v_success_calls < 3:
             if turn < max_v_turns - 1:
               v_messages.append({
@@ -1645,8 +1825,9 @@ class EngineeringHarness:
               })
               continue
             # Never silently PASS without >= 3 verified tool calls
-            return None
-          return parsed
+            break
+          verdict_out = parsed
+          break
 
         ok_count = await self.execute_tool_batch(
             v_messages,
@@ -1665,21 +1846,40 @@ class EngineeringHarness:
                   " block without calling further tools."
               ),
           })
-      return None
     finally:
       self.prompt_tokens = saved_prompt_tokens
       self.pending_images = saved_pending_images
-      # Verify read-only immutability on deliverables
-      if pre_hashes:
-        post_audit = await self.run_deterministic_audit()
-        post_hashes = post_audit.get("hashes") or {}
-        mutated = [
-            p for p, h in pre_hashes.items() if post_hashes.get(p) != h
-        ]
-        if mutated:
-          await self.session.log(
-              f"verifier: WARNING {len(mutated)} deliverable(s) changed during review"
+      # Passive full-manifest immutability check (additions, deletions, >50MiB)
+      if pre_manifest is not None:
+        post_manifest = await self.run_passive_manifest()
+        if post_manifest is None:
+          if verdict_out and verdict_out.get("status") == "PASS":
+            await self.session.log(
+                "verifier: post-review manifest unavailable; invalidating PASS"
+            )
+            verdict_out = None
+        else:
+          added = sorted(set(post_manifest) - set(pre_manifest))
+          deleted = sorted(set(pre_manifest) - set(post_manifest))
+          modified = sorted(
+              p for p in (set(pre_manifest) & set(post_manifest))
+              if pre_manifest[p] != post_manifest[p]
           )
+          if added or deleted or modified:
+            await self.session.log(
+                f"verifier: IMMUTABILITY VIOLATION added={len(added)}"
+                f" deleted={len(deleted)} modified={len(modified)}; invalidating PASS"
+            )
+            if verdict_out and verdict_out.get("status") == "PASS":
+              verdict_out = {
+                  "status": "FAIL",
+                  "checks_passed": verdict_out.get("checks_passed") or [],
+                  "critical": [
+                      f"Read-only peer review modified workspace files (added={len(added)}, deleted={len(deleted)}, modified={len(modified)}); re-verify deliverables on disk."
+                  ],
+                  "optimization": verdict_out.get("optimization") or [],
+              }
+    return verdict_out
 
   # ---- Parallel-Safe Tool Execution & Multimodal Vision ----
 
