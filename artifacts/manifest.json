@@ -1,0 +1,52 @@
+{
+  "format": 1,
+  "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+  "created": "2026-12-15T05:59:09Z",
+  "harness": {
+    "name": "ple-engineer-harness",
+    "model_api": "google-cloud/gemini-4-neon",
+    "tree": "52999563adff4f774f5b42f0bfea4b458a0562e20d311286e36300847c86bfcd",
+    "files": {
+      ".gitignore": "100644 93d3cf22ba379b459ae21fae09efd75633a663e1",
+      "LICENSE": "100644 261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64",
+      "README.md": "100644 62dc636add4a7d29d7708f87e93de9ceedcfaa3d",
+      "harness.py": "100644 1860fc6e19a9df6db6a245cff883e618f824eeac",
+      "requirements.txt": "100644 13ba6dbe5a230d71da63dd42ee49e86f580056dc",
+      "serve.py": "100644 5d566e7f5029b2e71798f5c14913c5d6838fa7e1",
+      "submission.yaml": "100644 37d45803915c20e644f990d82af44aaa1fc03ae8",
+      "taskbridge.py": "100644 26cc3d6cf8dbcaed859731ce9a6881f4ca8bfe40"
+    },
+    "commit": "60fde65ae6805ac7ee493e0c3f60c519c18c2bdc",
+    "dirty": false
+  },
+  "tasks": {
+    "data-center-site-model": {
+      "run": "export-v52-neon-2tasks",
+      "trial": "data-center-site-model__cNaBYAE",
+      "ended": "ok",
+      "reward": 1.0,
+      "tree": "52999563adff4f774f5b42f0bfea4b458a0562e20d311286e36300847c86bfcd",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "app/files/frontier__DCBim__p6_002/submission/model.ifc": "2898513bbe78b9a3cd8e441b081a5ec8a0ca3498"
+      },
+      "final_message": "0f9115daaed6bed191bca92f31d49452ca4ef572",
+      "deleted": [],
+      "skipped": []
+    },
+    "data-hall-mep-routing": {
+      "run": "export-v52-neon-2tasks",
+      "trial": "data-hall-mep-routing__APKDisF",
+      "ended": "ok",
+      "reward": 0.0,
+      "tree": "52999563adff4f774f5b42f0bfea4b458a0562e20d311286e36300847c86bfcd",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "app/files/dc_model__hall_seed000_d000__mep_routing/output/solution.py": "289680e62246dc36aeaac9b4ea182dd66bdd1862"
+      },
+      "final_message": "17ab23342ed8bc9a5127f9d95f745bb1e40de2f3",
+      "deleted": [],
+      "skipped": []
+    }
+  }
+}
